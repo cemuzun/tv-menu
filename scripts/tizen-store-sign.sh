@@ -65,16 +65,23 @@ mkdir -p "$XDG_DATA_HOME"
 export XDG_RUNTIME_DIR="$WORK/runtime"
 mkdir -p "$XDG_RUNTIME_DIR"
 chmod 700 "$XDG_RUNTIME_DIR"
-# --start does not print environment variables on this gnome-keyring, and it
-# cannot be combined with --unlock. The control socket is created under the
-# runtime directory. Unlock that new keyring with an empty password.
-gnome-keyring-daemon --start --components=secrets >/dev/null
-export GNOME_KEYRING_CONTROL="$XDG_RUNTIME_DIR/keyring"
-if [[ ! -S "$GNOME_KEYRING_CONTROL/control" ]]; then
-  echo "Throwaway keyring did not create a control socket." >&2
+# --start combined with --unlock is rejected, and an empty password never
+# creates the login keyring. secret-tool then waits on a prompt and the Tizen
+# CLI reports "Invaild password". This password only unlocks the throwaway
+# keyring for this process.
+if ! command -v secret-tool >/dev/null 2>&1; then
+  echo "secret-tool is not installed." >&2
   exit 1
 fi
-printf '' | gnome-keyring-daemon --unlock --components=secrets
+printf 'vitrin-ci-keyring\n' | gnome-keyring-daemon --unlock --components=secrets
+if [[ -S "$XDG_RUNTIME_DIR/keyring/control" ]]; then
+  export GNOME_KEYRING_CONTROL="$XDG_RUNTIME_DIR/keyring"
+fi
+printf 'ok' | secret-tool store --label=vitrin-keyring-check vitrin check
+if [[ "$(secret-tool lookup vitrin check)" != "ok" ]]; then
+  echo "Throwaway keyring could not read back a secret." >&2
+  exit 1
+fi
 echo "Throwaway keyring is running."
 
 printf '%s' "$TIZEN_AUTHOR_P12_BASE64" | base64 -d > "$WORK/author.p12"
@@ -133,54 +140,23 @@ if ! tizen security-profiles add \
   show_cli_log >&2
   exit 1
 fi
-# The CLI stores password *paths* and reads them back with secret-tool. On a
-# headless runner that lookup returns nothing and `tizen package` reports
-# "Invaild password". Write the passwords into the profile the CLI just saved.
 python3 - << 'PY'
 import os
 import re
 from pathlib import Path
 
-path = Path.home() / "tizen-studio-data/profile/profiles.xml"
-if not path.is_file():
-    dotted = Path.home() / ".tizen-studio-data/profile/profiles.xml"
-    path = dotted if dotted.is_file() else path
-if not path.is_file():
+candidates = [
+    Path.home() / "tizen-studio-data/profile/profiles.xml",
+    Path.home() / ".tizen-studio-data/profile/profiles.xml",
+]
+path = next((item for item in candidates if item.is_file()), None)
+if path is None:
     raise SystemExit("security-profiles add did not write profiles.xml")
-author = os.environ["TIZEN_AUTHOR_PASSWORD"]
-distributor = "tizenpkcs12passfordsigner"
 text = path.read_text()
-text = re.sub(r'(<profiles\b[^>]*\bactive=")[^"]*"', r'\1vitrin-store"', text, count=1)
-
-def replace_item(tag: str) -> str:
-    found = re.search(r'password="([^"]*)"', tag)
-    if not found:
-        return tag
-    value = found.group(1)
-    if not (value.endswith(".pwd") or value.startswith("/") or "keystore" in value):
-        return tag
-    which = re.search(r'distributor="(\d+)"', tag)
-    secret = author if which and which.group(1) == "0" else distributor
-    return tag[: found.start(1)] + secret + tag[found.end(1) :]
-
-parts = re.split(r"(<profileitem\b[^>]*>)", text)
-changed = 0
-out = []
-for part in parts:
-    if part.startswith("<profileitem"):
-        updated = replace_item(part)
-        if updated != part:
-            changed += 1
-        out.append(updated)
-    else:
-        out.append(part)
-if changed < 2:
-    redacted = re.sub(r'password="[^"]*"', 'password="[redacted]"', text)
-    print(redacted)
-    raise SystemExit(f"Expected to inline 2 signing passwords, updated {changed}.")
-path.write_text("".join(out))
+updated = re.sub(r'(<profiles\b[^>]*\bactive=")[^"]*"', r'\1vitrin-store"', text, count=1)
+path.write_text(updated)
 Path(os.environ["WORK"], "profiles.path").write_text(str(path))
-print(f"Inlined {changed} signing passwords.")
+print("Signing profile is ready.")
 PY
 PROFILES_PATH="$(cat "$WORK/profiles.path")"
 tizen cli-config "profiles.path=$PROFILES_PATH"
