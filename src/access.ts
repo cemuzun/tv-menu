@@ -27,6 +27,19 @@ export function requireStaff(auth: AuthToken | null): Extract<AuthToken, { typ: 
   return user
 }
 
+export function scopedBusinessId(auth: AuthToken | null, requested?: string | null): string {
+  const user = requireUser(auth)
+  if (user.role === 'SUPER_ADMIN') {
+    if (!requested) throw new HttpError(400, 'businessId is required', 'BAD_FIELD')
+    return requested
+  }
+  if ((user.role !== 'OWNER' && user.role !== 'BRANCH_MANAGER') || !user.businessId) {
+    throw new HttpError(403, 'Business account required', 'FORBIDDEN')
+  }
+  if (requested && requested !== user.businessId) throw new HttpError(403, 'Business account required', 'FORBIDDEN')
+  return user.businessId
+}
+
 export function requireSuper(auth: AuthToken | null): Extract<AuthToken, { typ: 'user' }> {
   const user = requireUser(auth)
   if (user.role !== 'SUPER_ADMIN') throw new HttpError(403, 'Super admin required', 'FORBIDDEN')

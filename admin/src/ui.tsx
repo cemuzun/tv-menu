@@ -11,7 +11,7 @@ export function usePath(): { path: string; go: (to: string) => void } {
   }, [])
   function go(to: string): void {
     window.history.pushState({}, '', to)
-    setPath(to)
+    setPath(window.location.pathname)
   }
   return { path, go }
 }

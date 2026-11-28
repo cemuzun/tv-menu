@@ -273,7 +273,7 @@ describe('vitrin api', () => {
       body: form,
     })
     expect(uploaded.status).toBe(201)
-    const saved = (await uploaded.json()) as { image: { url: string } }
+    const saved = (await uploaded.json()) as { image: { id: string; url: string } }
     const image = await app.request(new URL(saved.image.url).pathname)
     expect(image.status).toBe(200)
     expect(image.headers.get('content-type')).toBe('image/png')
@@ -284,6 +284,12 @@ describe('vitrin api', () => {
       body: JSON.stringify({ mode: 'IMAGES' }),
     })
     expect(switched.status).toBe(200)
+    const placed = await app.request(`/api/menus/${session.screen.menuId}/placements`, {
+      method: 'PUT',
+      headers: { authorization: `Bearer ${session.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ pages: [{ imageId: saved.image.id, screenIds: [session.screen.id] }] }),
+    })
+    expect(placed.status).toBe(200)
     const paced = await app.request(`/api/screens/${session.screen.id}`, {
       method: 'PATCH',
       headers: { authorization: `Bearer ${session.token}`, 'content-type': 'application/json' },
@@ -390,6 +396,95 @@ describe('vitrin api', () => {
     })
     expect(blocked.status).toBe(409)
     expect(owner).toBeTruthy()
+  })
+
+  test('each uploaded page can be shown on a different screen', async () => {
+    const app = makeApp()
+    const signup = await app.request('/api/auth/signup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'pages@cafe.test', password: 'password1', name: 'Owner', businessName: 'Pages' }),
+    })
+    const cafe = (await signup.json()) as { token: string }
+    const ownerHeaders = { authorization: `Bearer ${cafe.token}`, 'content-type': 'application/json' }
+    const branch = (await (
+      await app.request('/api/branches', {
+        method: 'POST',
+        headers: ownerHeaders,
+        body: JSON.stringify({ name: 'Salon' }),
+      })
+    ).json()) as { branch: { id: string } }
+    const boot = async () =>
+      (await (await app.request('/api/player/bootstrap', { method: 'POST' })).json()) as {
+        publicId: string
+        password: string
+        manifestUrl: string
+      }
+    const first = await boot()
+    const second = await boot()
+    const claim = async (screen: { publicId: string; password: string }, name: string) => {
+      const response = await app.request('/api/screens/claim', {
+        method: 'POST',
+        headers: ownerHeaders,
+        body: JSON.stringify({ publicId: screen.publicId, password: screen.password, name, branchId: branch.branch.id }),
+      })
+      expect(response.status).toBe(200)
+      return ((await response.json()) as { screen: { id: string } }).screen.id
+    }
+    const screenA = await claim(first, 'TV1')
+    const screenB = await claim(second, 'TV2')
+    const menu = (await (
+      await app.request('/api/menus', {
+        method: 'POST',
+        headers: ownerHeaders,
+        body: JSON.stringify({ name: 'PDF', mode: 'IMAGES' }),
+      })
+    ).json()) as { menu: { id: string } }
+    const upload = async (name: string) => {
+      const form = new FormData()
+      form.set('file', new File([PNG], name, { type: 'image/png' }))
+      const response = await app.request(`/api/menus/${menu.menu.id}/images`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${cafe.token}` },
+        body: form,
+      })
+      expect(response.status).toBe(201)
+      return ((await response.json()) as { image: { id: string } }).image.id
+    }
+    const pageOne = await upload('one.png')
+    const pageTwo = await upload('two.png')
+    const saved = await app.request(`/api/menus/${menu.menu.id}/placements`, {
+      method: 'PUT',
+      headers: ownerHeaders,
+      body: JSON.stringify({
+        branchId: branch.branch.id,
+        pages: [
+          { imageId: pageOne, screenIds: [screenA] },
+          { imageId: pageTwo, screenIds: [screenB] },
+        ],
+      }),
+    })
+    expect(saved.status).toBe(200)
+    const manifestA = (await (await app.request(new URL(first.manifestUrl).pathname)).json()) as {
+      menu: { images: Array<{ id: string }> }
+    }
+    const manifestB = (await (await app.request(new URL(second.manifestUrl).pathname)).json()) as {
+      menu: { images: Array<{ id: string }> }
+    }
+    expect(manifestA.menu.images.map((image) => image.id)).toEqual([pageOne])
+    expect(manifestB.menu.images.map((image) => image.id)).toEqual([pageTwo])
+
+    const superToken = await login(app, 'cem@vitrin.local', 'super-secret-1')
+    const denied = await app.request('/api/branches', { headers: { authorization: `Bearer ${superToken}` } })
+    expect(denied.status).toBe(400)
+    const mine = await app.request('/api/auth/me', { headers: { authorization: `Bearer ${cafe.token}` } })
+    const owner = (await mine.json()) as { user: { businessId: string } }
+    const listed = await app.request(`/api/branches?businessId=${owner.user.businessId}`, {
+      headers: { authorization: `Bearer ${superToken}` },
+    })
+    expect(listed.status).toBe(200)
+    const listedBody = (await listed.json()) as { branches: Array<{ id: string }> }
+    expect(listedBody.branches.map((row) => row.id)).toContain(branch.branch.id)
   })
 
   test('publishing notifies the screen hub', async () => {

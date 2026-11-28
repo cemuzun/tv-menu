@@ -8,11 +8,13 @@ export function Dashboard({
   t,
   lang,
   go,
+  businessId,
 }: {
   me: Account
   t: (key: string) => string
   lang: Lang
   go: (to: string) => void
+  businessId?: string
 }) {
   const [screens, setScreens] = useState<Screen[]>([])
   const [menus, setMenus] = useState<Menu[]>([])
@@ -20,13 +22,22 @@ export function Dashboard({
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [menuName, setMenuName] = useState('')
-  const owner = me.role === 'OWNER'
+  const owner = me.role === 'OWNER' || (me.role === 'SUPER_ADMIN' && Boolean(businessId))
+  const canAdd = owner || me.role === 'BRANCH_MANAGER'
+  function q(path: string): string {
+    if (!businessId) return path
+    const join = path.includes('?') ? '&' : '?'
+    return `${path}${join}businessId=${encodeURIComponent(businessId)}`
+  }
+  function bodyOf(data: Record<string, unknown>): string {
+    return JSON.stringify(businessId ? { ...data, businessId } : data)
+  }
 
   async function load(): Promise<void> {
     const [screenBody, menuBody, branchBody] = await Promise.all([
-      api<{ screens: Screen[] }>('/api/screens'),
-      api<{ menus: Menu[] }>('/api/menus'),
-      api<{ branches: Branch[] }>('/api/branches'),
+      api<{ screens: Screen[] }>(q('/api/screens')),
+      api<{ menus: Menu[] }>(q('/api/menus')),
+      api<{ branches: Branch[] }>(q('/api/branches')),
     ])
     setScreens(screenBody.screens)
     setMenus(menuBody.menus)
@@ -65,9 +76,9 @@ export function Dashboard({
     const formEl = event.currentTarget
     const form = new FormData(formEl)
     try {
-      await api('/api/screens/claim', {
+      await api(q('/api/screens/claim'), {
         method: 'POST',
-        body: JSON.stringify({
+        body: bodyOf({
           publicId: String(form.get('publicId') || ''),
           password: String(form.get('password') || ''),
           name: String(form.get('name') || ''),
@@ -126,12 +137,12 @@ export function Dashboard({
   async function createMenu(event: FormEvent<HTMLFormElement>): Promise<void> {
     event.preventDefault()
     if (!menuName.trim()) return
-    const body = await api<{ menu: Menu }>('/api/menus', {
+    const body = await api<{ menu: Menu }>(q('/api/menus'), {
       method: 'POST',
-      body: JSON.stringify({ name: menuName.trim(), mode: 'TEMPLATE' }),
+      body: bodyOf({ name: menuName.trim(), mode: 'TEMPLATE' }),
     })
     setMenuName('')
-    go(`/app/menus/${body.menu.id}`)
+    go(menuTo(body.menu.id))
   }
 
   async function createBranch(event: FormEvent<HTMLFormElement>): Promise<void> {
@@ -140,9 +151,9 @@ export function Dashboard({
     const form = new FormData(formEl)
     setError(null)
     try {
-      await api('/api/branches', {
+      await api(q('/api/branches'), {
         method: 'POST',
-        body: JSON.stringify({ name: String(form.get('name') || ''), address: String(form.get('address') || '') }),
+        body: bodyOf({ name: String(form.get('name') || ''), address: String(form.get('address') || '') }),
       })
       formEl.reset()
       await load()
@@ -156,9 +167,9 @@ export function Dashboard({
     const form = new FormData(event.currentTarget)
     setError(null)
     try {
-      await api(`/api/branches/${branch.id}`, {
+      await api(q(`/api/branches/${branch.id}`), {
         method: 'PATCH',
-        body: JSON.stringify({ name: String(form.get('name') || branch.name), address: String(form.get('address') || '') }),
+        body: bodyOf({ name: String(form.get('name') || branch.name), address: String(form.get('address') || '') }),
       })
       await load()
     } catch (caught) {
@@ -169,7 +180,7 @@ export function Dashboard({
   async function deleteBranch(branch: Branch): Promise<void> {
     setError(null)
     try {
-      await api(`/api/branches/${branch.id}`, { method: 'DELETE' })
+      await api(q(`/api/branches/${branch.id}`), { method: 'DELETE' })
       await load()
     } catch (caught) {
       setError(explain(t, caught))
@@ -180,7 +191,7 @@ export function Dashboard({
     if (!menuId) return
     setError(null)
     try {
-      await api(`/api/branches/${branchId}/assign`, { method: 'POST', body: JSON.stringify({ menuId }) })
+      await api(q(`/api/branches/${branchId}/assign`), { method: 'POST', body: bodyOf({ menuId }) })
       await load()
     } catch (caught) {
       setError(explain(t, caught))
@@ -191,8 +202,26 @@ export function Dashboard({
     if (!menuId) return
     setError(null)
     try {
-      await api('/api/branches/assign-all', { method: 'POST', body: JSON.stringify({ menuId }) })
+      await api(q('/api/branches/assign-all'), { method: 'POST', body: bodyOf({ menuId }) })
       await load()
+    } catch (caught) {
+      setError(explain(t, caught))
+    }
+  }
+
+  async function openUpload(branchId?: string): Promise<void> {
+    setError(null)
+    try {
+      const existing = menus.find((menu) => menu.mode === 'IMAGES')
+      let menuId = existing?.id
+      if (!menuId) {
+        const created = await api<{ menu: Menu }>(q('/api/menus'), {
+          method: 'POST',
+          body: bodyOf({ name: 'Ekran görselleri', mode: 'IMAGES' }),
+        })
+        menuId = created.menu.id
+      }
+      go(menuTo(menuId, branchId))
     } catch (caught) {
       setError(explain(t, caught))
     }
@@ -204,9 +233,9 @@ export function Dashboard({
     const form = new FormData(formEl)
     setError(null)
     try {
-      await api(`/api/branches/${branch.id}/managers`, {
+      await api(q(`/api/branches/${branch.id}/managers`), {
         method: 'POST',
-        body: JSON.stringify({
+        body: bodyOf({
           name: String(form.get('name') || ''),
           email: String(form.get('email') || ''),
           password: String(form.get('password') || ''),
@@ -219,6 +248,14 @@ export function Dashboard({
     }
   }
 
+  function menuTo(menuId: string, branchId?: string): string {
+    const params = new URLSearchParams()
+    if (branchId) params.set('branch', branchId)
+    if (businessId) params.set('from', `/app/businesses/${businessId}`)
+    const query = params.toString()
+    return query ? `/app/menus/${menuId}?${query}` : `/app/menus/${menuId}`
+  }
+
   const loose = screens.filter((screen) => !branches.some((branch) => branch.id === screen.branchId))
 
   return (
@@ -228,14 +265,26 @@ export function Dashboard({
           <h1>{me.businessName || t('dashboard')}</h1>
           <p className="muted">{me.businessActive === false ? t('paused') : t('active')}</p>
         </div>
-        <a className="btn secondary" href="/play/" target="_blank" rel="noreferrer">
-          {t('openPlayer')}
-        </a>
+        <div className="row">
+          {owner ? (
+            <button type="button" onClick={() => void openUpload()}>
+              {t('uploadMenu')}
+            </button>
+          ) : null}
+          {businessId ? (
+            <button type="button" className="secondary" onClick={() => go('/app/businesses')}>
+              {t('back')}
+            </button>
+          ) : null}
+          <a className="btn secondary" href="/play/" target="_blank" rel="noreferrer">
+            {t('openPlayer')}
+          </a>
+        </div>
       </div>
       <Banner message={error} />
       {notice ? <div className="banner ok">{notice}</div> : null}
 
-      {me.role === 'OWNER' || me.role === 'BRANCH_MANAGER' ? (
+      {canAdd ? (
         <form className="card claim-card grid" onSubmit={(event) => void claim(event)}>
           <h2>{t('addScreen')}</h2>
           <p className="muted">{t('addScreenHelp')}</p>
@@ -317,6 +366,11 @@ export function Dashboard({
                   {branch.onlineCount} {t('onlineOf')} · {branch.offlineCount} {t('offlineOf')}
                 </p>
               </div>
+              <div className="row">
+                <button type="button" onClick={() => void openUpload(branch.id)}>
+                  {t('uploadMenu')}
+                </button>
+              </div>
               <label>
                 {t('assignBranch')}
                 <select defaultValue="" onChange={(event) => void assignBranch(branch.id, event.target.value)}>
@@ -362,7 +416,9 @@ export function Dashboard({
               owner={owner}
               t={t}
               lang={lang}
-              go={go}
+              openMenu={(screen) => {
+                if (screen.menuId) go(menuTo(screen.menuId, screen.branchId ?? undefined))
+              }}
               assign={assign}
               move={move}
               setIntervalSec={setIntervalSec}
@@ -382,7 +438,9 @@ export function Dashboard({
             owner={owner}
             t={t}
             lang={lang}
-            go={go}
+            openMenu={(screen) => {
+              if (screen.menuId) go(menuTo(screen.menuId, screen.branchId ?? undefined))
+            }}
             assign={assign}
             move={move}
             setIntervalSec={setIntervalSec}
@@ -393,7 +451,7 @@ export function Dashboard({
 
       <section className="grid">
         <h2>{t('menus')}</h2>
-        {me.role === 'OWNER' || me.role === 'BRANCH_MANAGER' ? (
+        {canAdd ? (
           <form className="row" onSubmit={(event) => void createMenu(event)}>
             <input
               value={menuName}
@@ -410,7 +468,7 @@ export function Dashboard({
             <article className="card menu-card" key={menu.id}>
               <h2>{menu.name}</h2>
               <div className="meta">{menu.mode === 'IMAGES' ? t('modeImages') : t('modeTemplate')}</div>
-              <button type="button" onClick={() => go(`/app/menus/${menu.id}`)}>
+              <button type="button" onClick={() => go(menuTo(menu.id))}>
                 {t('editMenu')}
               </button>
             </article>
@@ -428,7 +486,7 @@ function ScreenGrid({
   owner,
   t,
   lang,
-  go,
+  openMenu,
   assign,
   move,
   setIntervalSec,
@@ -440,7 +498,7 @@ function ScreenGrid({
   owner: boolean
   t: (key: string) => string
   lang: Lang
-  go: (to: string) => void
+  openMenu: (screen: Screen) => void
   assign: (screen: Screen, menuId: string) => Promise<void>
   move: (screen: Screen, branchId: string) => Promise<void>
   setIntervalSec: (screen: Screen, value: string) => Promise<void>
@@ -497,7 +555,7 @@ function ScreenGrid({
           ) : null}
           <div className="row">
             {screen.menuId ? (
-              <button type="button" onClick={() => go(`/app/menus/${screen.menuId}`)}>
+              <button type="button" onClick={() => openMenu(screen)}>
                 {t('editMenu')}
               </button>
             ) : null}

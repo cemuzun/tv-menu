@@ -91,6 +91,7 @@ export type MenuImage = {
   id: string
   url: string
   sortOrder: number
+  screenIds?: string[]
 }
 
 export type Branch = {

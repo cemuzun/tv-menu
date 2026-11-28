@@ -171,6 +171,8 @@ textarea { min-height: 72px; resize: vertical; }
   background: #fff;
 }
 .thumb img { width: 96px; height: 72px; object-fit: cover; border-radius: 10px; background: #1c1612; }
+.assign-page { grid-template-columns: 120px 1fr; align-items: start; }
+.assign-page img { width: 120px; height: 90px; object-fit: contain; }
 
 .item-row { display: grid; gap: 8px; padding: 12px 0; border-top: 1px solid #efe4d6; }
 .check { display: flex; align-items: center; gap: 8px; }
