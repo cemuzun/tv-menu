@@ -21,7 +21,16 @@ jobs:
         with:
           node-version: 22
       - run: node scripts/sync-player.mjs
-      - uses: android-actions/setup-android@v3
+      - name: Install the Android SDK packages this app compiles against
+        run: |
+          set -eu
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          echo "ANDROID_HOME=$SDK" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+          SM="$(find "$SDK/cmdline-tools" -type f -name sdkmanager | head -1)"
+          test -n "$SM"
+          yes | "$SM" --sdk_root="$SDK" --licenses >/dev/null || true
+          "$SM" --sdk_root="$SDK" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
       - name: Build sideloadable debug APK
         working-directory: android
         run: chmod +x ./gradlew && ./gradlew assembleDebug --stacktrace
