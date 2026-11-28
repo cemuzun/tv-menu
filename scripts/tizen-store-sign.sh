@@ -67,28 +67,62 @@ if [[ -z "${XDG_RUNTIME_DIR:-}" ]]; then
 fi
 eval "$(printf '' | gnome-keyring-daemon --unlock --components=secrets)"
 export GNOME_KEYRING_CONTROL SSH_AUTH_SOCK
+if [[ -z "${GNOME_KEYRING_CONTROL:-}" ]]; then
+  echo "Throwaway keyring did not start." >&2
+  exit 1
+fi
+echo "Throwaway keyring is running."
 
 printf '%s' "$TIZEN_AUTHOR_P12_BASE64" | base64 -d > "$WORK/author.p12"
 mkdir -p "$PROFILE_DIR"
 cat > "$PROFILE_DIR/profiles.xml" << 'EOF'
 <?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<profiles version="3.1"/>
+<profiles active="" version="3.1">
+</profiles>
 EOF
+
+show_cli_log() {
+  python3 - << 'PY'
+import os
+from pathlib import Path
+password = os.environ.get("TIZEN_AUTHOR_PASSWORD", "")
+candidates = [
+    Path("tizen-studio-data/cli/logs/cli.log"),
+    Path.home() / "tizen-studio-data/cli/logs/cli.log",
+]
+for path in candidates:
+    if not path.is_file():
+        continue
+    text = path.read_text(errors="replace")
+    if password:
+        text = text.replace(password, "[redacted]")
+    print(f"--- {path} ---")
+    print(text[-5000:])
+PY
+}
 
 # Flags match Tizen CLI 6.1: -n name, -a author p12, -p author password,
 # -d distributor p12, -dp distributor password.
-tizen security-profiles add \
+if ! tizen security-profiles add \
   -n vitrin-store \
   -a "$WORK/author.p12" \
   -p "$TIZEN_AUTHOR_PASSWORD" \
   -d "$DIST" \
-  -dp tizenpkcs12passfordsigner >/dev/null
+  -dp tizenpkcs12passfordsigner; then
+  echo "security-profiles add failed." >&2
+  show_cli_log >&2
+  exit 1
+fi
 
 unzip -q "$ROOT/dist-pkg/Vitrin.wgt" -d "$WORK/stage"
-(
+if ! (
   cd "$WORK/stage"
   tizen package -t wgt -s vitrin-store -- .
-)
+); then
+  echo "tizen package failed." >&2
+  show_cli_log >&2
+  exit 1
+fi
 SIGNED="$(find "$WORK/stage" -maxdepth 1 -name '*.wgt' -print -quit)"
 if [[ -z "$SIGNED" ]]; then
   echo "tizen package did not write a widget." >&2
