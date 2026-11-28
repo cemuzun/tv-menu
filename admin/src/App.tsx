@@ -33,7 +33,8 @@ export function App() {
   useEffect(() => {
     if (!me) return
     if (me.role === 'SCREEN' && (path === '/' || path.startsWith('/app'))) go('/edit')
-    if (me.role !== 'SCREEN' && (path === '/' || path === '/signup')) go('/app')
+    if (me.role === 'SUPER_ADMIN' && (path === '/' || path === '/signup' || path === '/app')) go('/app/businesses')
+    if (me.role !== 'SCREEN' && me.role !== 'SUPER_ADMIN' && (path === '/' || path === '/signup')) go('/app')
   }, [me, path])
 
   async function logout(): Promise<void> {
@@ -56,14 +57,36 @@ export function App() {
 
   const tv = /^\/tv\/([^/]+)$/.exec(path)
   const menuPath = /^\/app\/menus\/([^/]+)$/.exec(path)
+  const businessPath = /^\/app\/businesses\/([^/]+)$/.exec(path)
   const account = me && me.role !== 'SCREEN' ? me : null
   const screenSession = me && me.role === 'SCREEN' ? me : null
 
   let body = <p className="muted">{t('loading')}</p>
   if (me !== undefined) {
     if (tv) body = <TvPage publicId={decodeURIComponent(tv[1] ?? '')} me={account} t={t} go={go} onAuth={() => void refresh()} />
-    else if (path === '/app/businesses' && account?.role === 'SUPER_ADMIN') body = <Businesses t={t} />
-    else if (menuPath && account) body = <MenuEditor menuId={decodeURIComponent(menuPath[1] ?? '')} t={t} go={go} backTo="/app" />
+    else if (businessPath && account?.role === 'SUPER_ADMIN') {
+      body = (
+        <Dashboard
+          me={account}
+          t={t}
+          lang={lang}
+          go={go}
+          businessId={decodeURIComponent(businessPath[1] ?? '')}
+        />
+      )
+    } else if (path === '/app/businesses' && account?.role === 'SUPER_ADMIN') body = <Businesses t={t} go={go} />
+    else if (menuPath && account) {
+      const from = new URLSearchParams(window.location.search).get('from')
+      const backTo = from && from.startsWith('/app/') ? from : account.role === 'SUPER_ADMIN' ? '/app/businesses' : '/app'
+      body = (
+        <MenuEditor
+          menuId={decodeURIComponent(menuPath[1] ?? '')}
+          t={t}
+          go={go}
+          backTo={backTo}
+        />
+      )
+    }
     else if (path === '/edit' && screenSession?.screen.menuId) {
       body = (
         <MenuEditor
@@ -83,18 +106,33 @@ export function App() {
     <>
       {showBar && account ? (
         <header className="topbar">
-          <a className="brand" href="/app" onClick={(event) => { event.preventDefault(); go('/app') }}>
+          <a
+            className="brand"
+            href={account.role === 'SUPER_ADMIN' ? '/app/businesses' : '/app'}
+            onClick={(event) => {
+              event.preventDefault()
+              go(account.role === 'SUPER_ADMIN' ? '/app/businesses' : '/app')
+            }}
+          >
             {t('brand')}
           </a>
           <nav>
-            <a className={path === '/app' ? 'active' : ''} href="/app" onClick={(event) => { event.preventDefault(); go('/app') }}>
-              {t('dashboard')}
-            </a>
             {account.role === 'SUPER_ADMIN' ? (
-              <a href="/app/businesses" onClick={(event) => { event.preventDefault(); go('/app/businesses') }}>
+              <a
+                className={path.startsWith('/app/businesses') ? 'active' : ''}
+                href="/app/businesses"
+                onClick={(event) => {
+                  event.preventDefault()
+                  go('/app/businesses')
+                }}
+              >
                 {t('businesses')}
               </a>
-            ) : null}
+            ) : (
+              <a className={path === '/app' ? 'active' : ''} href="/app" onClick={(event) => { event.preventDefault(); go('/app') }}>
+                {t('dashboard')}
+              </a>
+            )}
           </nav>
           {langSwitch}
           <button type="button" className="secondary" onClick={() => void logout()}>

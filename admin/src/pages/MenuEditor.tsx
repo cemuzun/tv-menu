@@ -3,7 +3,8 @@ import { api, centsToInput, type Menu, type MenuImage, type MenuItem, type Scree
 import { pagesOf } from '../raster'
 import { Banner, explain } from '../ui'
 
-type Detail = { menu: Menu; images: MenuImage[]; items: MenuItem[]; screenCount: number }
+type AssignScreen = { id: string; name: string; publicId: string; branchId: string | null }
+type Detail = { menu: Menu; images: MenuImage[]; items: MenuItem[]; screenCount: number; screens: AssignScreen[] }
 
 export function MenuEditor({
   menuId,
@@ -21,6 +22,8 @@ export function MenuEditor({
   const [detail, setDetail] = useState<Detail | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [drafts, setDrafts] = useState<Record<string, { category: string; name: string; description: string; price: string; available: boolean }>>({})
+  const [picks, setPicks] = useState<Record<string, string[]>>({})
+  const branchId = new URLSearchParams(window.location.search).get('branch') || ''
 
   async function load(): Promise<void> {
     const body = await api<Detail>(`/api/menus/${menuId}`)
@@ -36,6 +39,9 @@ export function MenuEditor({
       }
     }
     setDrafts(next)
+    const chosen: Record<string, string[]> = {}
+    for (const image of body.images) chosen[image.id] = image.screenIds ?? []
+    setPicks(chosen)
   }
 
   useEffect(() => {
@@ -356,10 +362,39 @@ export function MenuEditor({
               }}
             />
           </label>
+          <h2>{t('assignPages')}</h2>
+          <p className="muted">{t('assignPagesHelp')}</p>
+          {detail.screens.filter((row) => !branchId || row.branchId === branchId).length === 0 ? (
+            <p className="muted">{t('noScreensForAssign')}</p>
+          ) : null}
           <div className="thumbs">
             {images.map((image, index) => (
-              <div className="thumb" key={image.id}>
+              <div className="thumb assign-page" key={image.id} data-testid="menu-page">
                 <img src={image.url} alt="" />
+                <div className="grid">
+                  <strong>
+                    {t('page')} {index + 1}
+                  </strong>
+                  <div className="grid">
+                    {detail.screens
+                      .filter((row) => !branchId || row.branchId === branchId)
+                      .map((row) => (
+                        <label className="check" key={row.id}>
+                          <input
+                            type="checkbox"
+                            checked={(picks[image.id] ?? []).includes(row.id)}
+                            onChange={(event) => {
+                              const current = picks[image.id] ?? []
+                              const next = event.target.checked
+                                ? [...current, row.id]
+                                : current.filter((id) => id !== row.id)
+                              setPicks({ ...picks, [image.id]: next })
+                            }}
+                          />
+                          {row.name}
+                        </label>
+                      ))}
+                  </div>
                 <div className="row">
                   <button type="button" className="secondary" onClick={() => move('images', images.map((row) => row.id), index, -1)}>
                     {t('up')}
@@ -388,9 +423,29 @@ export function MenuEditor({
                     {t('delete')}
                   </button>
                 </div>
+                </div>
               </div>
             ))}
           </div>
+          {images.length > 0 ? (
+            <button
+              type="button"
+              data-testid="save-placements"
+              onClick={() => {
+                void api(`/api/menus/${menuId}/placements`, {
+                  method: 'PUT',
+                  body: JSON.stringify({
+                    branchId: branchId || undefined,
+                    pages: images.map((image) => ({ imageId: image.id, screenIds: picks[image.id] ?? [] })),
+                  }),
+                })
+                  .then(() => load())
+                  .catch((caught: unknown) => setError(explain(t, caught)))
+              }}
+            >
+              {t('saveAssignments')}
+            </button>
+          ) : null}
         </section>
       )}
     </main>

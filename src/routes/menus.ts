@@ -1,5 +1,5 @@
 import type { Context, Hono } from 'hono'
-import { assertMenuAccess, requireAuth, requireStaff, requireUser } from '../access.js'
+import { assertMenuAccess, requireAuth, requireUser, scopedBusinessId } from '../access.js'
 import { imageUrl, originOf, type AppVars, type Deps } from '../deps.js'
 import { HttpError } from '../http.js'
 import { publishMenuScreens } from '../publish.js'
@@ -37,7 +37,10 @@ export function registerMenus(app: Hono<{ Variables: AppVars }>, deps: Deps): vo
     const auth = requireAuth(c.get('auth'))
     let rows: MenuRow[] = []
     if (auth.typ === 'user' && auth.role === 'SUPER_ADMIN') {
-      rows = await deps.db.all<MenuRow>('SELECT * FROM menus ORDER BY updated_at DESC')
+      const requested = c.req.query('businessId')
+      rows = requested
+        ? await deps.db.all<MenuRow>('SELECT * FROM menus WHERE business_id = ? ORDER BY updated_at DESC', [requested])
+        : await deps.db.all<MenuRow>('SELECT * FROM menus ORDER BY updated_at DESC')
     } else if (auth.typ === 'user' && (auth.role === 'OWNER' || auth.role === 'BRANCH_MANAGER') && auth.businessId) {
       rows = await deps.db.all<MenuRow>('SELECT * FROM menus WHERE business_id = ? ORDER BY updated_at DESC', [
         auth.businessId,
@@ -53,8 +56,9 @@ export function registerMenus(app: Hono<{ Variables: AppVars }>, deps: Deps): vo
   })
 
   app.post('/api/menus', async (c) => {
-    const user = requireStaff(c.get('auth'))
     const body = await readJson(c)
+    const user = requireUser(c.get('auth'))
+    const businessId = scopedBusinessId(user, typeof body.businessId === 'string' ? body.businessId : undefined)
     const now = new Date().toISOString()
     const id = crypto.randomUUID()
     const mode = body.mode === undefined ? 'TEMPLATE' : modeOf(body.mode)
@@ -62,8 +66,8 @@ export function registerMenus(app: Hono<{ Variables: AppVars }>, deps: Deps): vo
       `INSERT INTO menus (
         id, business_id, name, mode, slideshow_interval_sec, title, currency,
         accent_color, background_color, text_color, show_qr, updated_at, created_at
-      ) VALUES (?, ?, ?, ?, 10, ?, 'TRY', '#e07a4c', '#141210', '#f4efe6', 1, ?, ?)`,
-      [id, user.businessId, requiredString(body, 'name', 80), mode, requiredString(body, 'name', 80), now, now],
+      ) VALUES (?, ?, ?, ?, 10, ?, 'TRY', '#e07a4c', '#141210', '#f4efe6', ?, ?, ?)`,
+      [id, businessId, requiredString(body, 'name', 80), mode, requiredString(body, 'name', 80), mode === 'IMAGES' ? 0 : 1, now, now],
     )
     const menu = await deps.db.get<MenuRow>('SELECT * FROM menus WHERE id = ?', [id])
     if (!menu) throw new HttpError(500, 'Menu was not created', 'INTERNAL')
@@ -84,11 +88,41 @@ export function registerMenus(app: Hono<{ Variables: AppVars }>, deps: Deps): vo
     const usedBy = await deps.db.get<{ count: number }>('SELECT COUNT(*) AS count FROM screens WHERE menu_id = ?', [
       menu.id,
     ])
+    const links = await deps.db.all<{ image_id: string; screen_id: string }>(
+      `SELECT p.image_id, p.screen_id
+       FROM screen_images p
+       JOIN menu_images i ON i.id = p.image_id
+       WHERE i.menu_id = ?`,
+      [menu.id],
+    )
+    const byImage = new Map<string, string[]>()
+    for (const link of links) {
+      const list = byImage.get(link.image_id) ?? []
+      list.push(link.screen_id)
+      byImage.set(link.image_id, list)
+    }
+    const auth = c.get('auth')
+    let screens = menu.business_id
+      ? await deps.db.all<{ id: string; name: string; public_id: string; branch_id: string | null }>(
+          'SELECT id, name, public_id, branch_id FROM screens WHERE business_id = ? ORDER BY name ASC',
+          [menu.business_id],
+        )
+      : []
+    if (auth?.typ === 'user' && auth.role === 'BRANCH_MANAGER' && auth.branchId) {
+      screens = screens.filter((screen) => screen.branch_id === auth.branchId)
+    }
+    if (auth?.typ === 'screen') screens = screens.filter((screen) => screen.id === auth.sub)
     return c.json({
       menu: menuJson(menu),
-      images: images.map((image) => imageJson(image, imageUrl(origin, image.storage_key, deps.config))),
+      images: images.map((image) => imageJson(image, imageUrl(origin, image.storage_key, deps.config), byImage.get(image.id) ?? [])),
       items: items.map(itemJson),
       screenCount: usedBy?.count ?? 0,
+      screens: screens.map((screen) => ({
+        id: screen.id,
+        name: screen.name,
+        publicId: screen.public_id,
+        branchId: screen.branch_id,
+      })),
     })
   })
 
@@ -270,8 +304,67 @@ export function registerMenus(app: Hono<{ Variables: AppVars }>, deps: Deps): vo
       menu.id,
     ])
     if (!image) throw new HttpError(404, 'Image not found', 'NOT_FOUND')
+    await deps.db.run('DELETE FROM screen_images WHERE image_id = ?', [image.id])
     await deps.db.run('DELETE FROM menu_images WHERE id = ?', [image.id])
     await deps.media.delete(image.storage_key)
+    await touchMenu(deps, menu.id)
+    await publishMenuScreens(deps, menu.id, originOf(c, deps.config))
+    return c.json({ ok: true })
+  })
+
+  app.put('/api/menus/:id/placements', async (c) => {
+    const menu = await assertMenuAccess(deps.db, c.get('auth'), c.req.param('id'))
+    const body = await readJson(c)
+    const pages = body.pages
+    if (!Array.isArray(pages)) throw new HttpError(400, 'pages is required', 'BAD_FIELD')
+    const images = await deps.db.all<{ id: string }>('SELECT id FROM menu_images WHERE menu_id = ?', [menu.id])
+    const imageIds = new Set(images.map((image) => image.id))
+    const auth = c.get('auth')
+    const branchFilter = typeof body.branchId === 'string' ? body.branchId : undefined
+    let allowed = menu.business_id
+      ? await deps.db.all<{ id: string; branch_id: string | null }>('SELECT id, branch_id FROM screens WHERE business_id = ?', [
+          menu.business_id,
+        ])
+      : await deps.db.all<{ id: string; branch_id: string | null }>('SELECT id, branch_id FROM screens WHERE menu_id = ?', [
+          menu.id,
+        ])
+    if (auth?.typ === 'user' && auth.role === 'BRANCH_MANAGER' && auth.branchId) {
+      allowed = allowed.filter((screen) => screen.branch_id === auth.branchId)
+    }
+    if (auth?.typ === 'screen') allowed = allowed.filter((screen) => screen.id === auth.sub)
+    if (branchFilter) allowed = allowed.filter((screen) => screen.branch_id === branchFilter)
+    const allowedIds = new Set(allowed.map((screen) => screen.id))
+    for (const screenId of allowedIds) {
+      await deps.db.run('DELETE FROM screen_images WHERE screen_id = ? AND image_id IN (SELECT id FROM menu_images WHERE menu_id = ?)', [
+        screenId,
+        menu.id,
+      ])
+    }
+    const nextOrder = new Map<string, number>()
+    for (const page of pages) {
+      if (!page || typeof page !== 'object') throw new HttpError(400, 'pages is required', 'BAD_FIELD')
+      const record = page as { imageId?: unknown; screenIds?: unknown }
+      if (typeof record.imageId !== 'string' || !imageIds.has(record.imageId)) {
+        throw new HttpError(400, 'Unknown page', 'BAD_FIELD')
+      }
+      if (!Array.isArray(record.screenIds)) throw new HttpError(400, 'screenIds is required', 'BAD_FIELD')
+      for (const screenId of record.screenIds) {
+        if (typeof screenId !== 'string' || !allowedIds.has(screenId)) {
+          throw new HttpError(404, 'Screen not found', 'NOT_FOUND')
+        }
+        const sort = nextOrder.get(screenId) ?? 0
+        nextOrder.set(screenId, sort + 1)
+        await deps.db.run('INSERT INTO screen_images (screen_id, image_id, sort_order) VALUES (?, ?, ?)', [
+          screenId,
+          record.imageId,
+          sort,
+        ])
+      }
+    }
+    const now = new Date().toISOString()
+    for (const screenId of nextOrder.keys()) {
+      await deps.db.run('UPDATE screens SET menu_id = ?, updated_at = ? WHERE id = ?', [menu.id, now, screenId])
+    }
     await touchMenu(deps, menu.id)
     await publishMenuScreens(deps, menu.id, originOf(c, deps.config))
     return c.json({ ok: true })

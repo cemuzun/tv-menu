@@ -1,6 +1,6 @@
 import type { Context, Hono } from 'hono'
 import { hashPassword } from '../crypto.js'
-import { requireOwner, requireStaff } from '../access.js'
+import { requireUser, scopedBusinessId } from '../access.js'
 import { originOf, type AppVars, type Deps } from '../deps.js'
 import { HttpError } from '../http.js'
 import { publishScreenById } from '../publish.js'
@@ -51,14 +51,15 @@ async function loadBranch(deps: Deps, id: string, businessId: string): Promise<B
 
 export function registerBranches(app: Hono<{ Variables: AppVars }>, deps: Deps): void {
   app.get('/api/branches', async (c) => {
-    const staff = requireStaff(c.get('auth'))
-    const rows = staff.role === 'BRANCH_MANAGER' && staff.branchId
+    const auth = requireUser(c.get('auth'))
+    const businessId = scopedBusinessId(auth, c.req.query('businessId'))
+    const rows = auth.role === 'BRANCH_MANAGER' && auth.branchId
       ? await deps.db.all<BranchRow>('SELECT * FROM branches WHERE id = ? AND business_id = ? ORDER BY created_at ASC', [
-          staff.branchId,
-          staff.businessId,
+          auth.branchId,
+          businessId,
         ])
       : await deps.db.all<BranchRow>('SELECT * FROM branches WHERE business_id = ? ORDER BY created_at ASC', [
-          staff.businessId,
+          businessId,
         ])
     const branches = []
     for (const branch of rows) branches.push(branchJson(branch, await counts(deps, branch.id)))
@@ -66,15 +67,17 @@ export function registerBranches(app: Hono<{ Variables: AppVars }>, deps: Deps):
   })
 
   app.post('/api/branches', async (c) => {
-    const owner = requireOwner(c.get('auth'))
     const body = await readJson(c)
+    const auth = requireUser(c.get('auth'))
+    if (auth.role === 'BRANCH_MANAGER') throw new HttpError(403, 'Business account required', 'FORBIDDEN')
+    const businessId = scopedBusinessId(auth, typeof body.businessId === 'string' ? body.businessId : undefined)
     const name = requiredString(body, 'name', 80)
     const address = optionalString(body, 'address', 160) ?? ''
     const id = crypto.randomUUID()
     const now = new Date().toISOString()
     await deps.db.run('INSERT INTO branches (id, business_id, name, address, created_at) VALUES (?, ?, ?, ?, ?)', [
       id,
-      owner.businessId,
+      businessId,
       name,
       address,
       now,
@@ -85,9 +88,11 @@ export function registerBranches(app: Hono<{ Variables: AppVars }>, deps: Deps):
   })
 
   app.patch('/api/branches/:id', async (c) => {
-    const owner = requireOwner(c.get('auth'))
-    const branch = await loadBranch(deps, c.req.param('id'), owner.businessId ?? '')
     const body = await readJson(c)
+    const auth = requireUser(c.get('auth'))
+    if (auth.role === 'BRANCH_MANAGER') throw new HttpError(403, 'Business account required', 'FORBIDDEN')
+    const businessId = scopedBusinessId(auth, typeof body.businessId === 'string' ? body.businessId : c.req.query('businessId'))
+    const branch = await loadBranch(deps, c.req.param('id'), businessId)
     const name = optionalString(body, 'name', 80)
     const address = optionalString(body, 'address', 160)
     await deps.db.run('UPDATE branches SET name = ?, address = ? WHERE id = ?', [
@@ -101,8 +106,10 @@ export function registerBranches(app: Hono<{ Variables: AppVars }>, deps: Deps):
   })
 
   app.delete('/api/branches/:id', async (c) => {
-    const owner = requireOwner(c.get('auth'))
-    const branch = await loadBranch(deps, c.req.param('id'), owner.businessId ?? '')
+    const auth = requireUser(c.get('auth'))
+    if (auth.role === 'BRANCH_MANAGER') throw new HttpError(403, 'Business account required', 'FORBIDDEN')
+    const businessId = scopedBusinessId(auth, c.req.query('businessId'))
+    const branch = await loadBranch(deps, c.req.param('id'), businessId)
     const used = await deps.db.get<{ id: string }>('SELECT id FROM screens WHERE branch_id = ?', [branch.id])
     if (used) throw new HttpError(409, 'Move or remove this branch’s screens first', 'BRANCH_IN_USE')
     await deps.db.run('DELETE FROM branches WHERE id = ?', [branch.id])
@@ -110,33 +117,36 @@ export function registerBranches(app: Hono<{ Variables: AppVars }>, deps: Deps):
   })
 
   app.post('/api/branches/assign-all', async (c) => {
-    const owner = requireOwner(c.get('auth'))
     const body = await readJson(c)
+    const auth = requireUser(c.get('auth'))
+    if (auth.role === 'BRANCH_MANAGER') throw new HttpError(403, 'Business account required', 'FORBIDDEN')
+    const businessId = scopedBusinessId(auth, typeof body.businessId === 'string' ? body.businessId : undefined)
     const menuId = requiredString(body, 'menuId', 80)
     const menu = await deps.db.get<{ id: string; business_id: string | null }>('SELECT id, business_id FROM menus WHERE id = ?', [
       menuId,
     ])
-    if (!menu || menu.business_id !== owner.businessId) throw new HttpError(404, 'Menu not found', 'NOT_FOUND')
-    const screens = await deps.db.all<{ id: string }>('SELECT id FROM screens WHERE business_id = ?', [owner.businessId])
+    if (!menu || menu.business_id !== businessId) throw new HttpError(404, 'Menu not found', 'NOT_FOUND')
+    const screens = await deps.db.all<{ id: string }>('SELECT id FROM screens WHERE business_id = ?', [businessId])
     const now = new Date().toISOString()
-    await deps.db.run('UPDATE screens SET menu_id = ?, updated_at = ? WHERE business_id = ?', [menu.id, now, owner.businessId])
+    await deps.db.run('UPDATE screens SET menu_id = ?, updated_at = ? WHERE business_id = ?', [menu.id, now, businessId])
     const origin = originOf(c, deps.config)
     for (const screen of screens) await publishScreenById(deps, screen.id, origin)
     return c.json({ updated: screens.length })
   })
 
   app.post('/api/branches/:id/assign', async (c) => {
-    const staff = requireStaff(c.get('auth'))
-    const branch = await loadBranch(deps, c.req.param('id'), staff.businessId ?? '')
-    if (staff.role === 'BRANCH_MANAGER' && staff.branchId !== branch.id) {
+    const body = await readJson(c)
+    const auth = requireUser(c.get('auth'))
+    const businessId = scopedBusinessId(auth, typeof body.businessId === 'string' ? body.businessId : c.req.query('businessId'))
+    const branch = await loadBranch(deps, c.req.param('id'), businessId)
+    if (auth.role === 'BRANCH_MANAGER' && auth.branchId !== branch.id) {
       throw new HttpError(403, 'You can update only your branch', 'FORBIDDEN')
     }
-    const body = await readJson(c)
     const menuId = requiredString(body, 'menuId', 80)
     const menu = await deps.db.get<{ id: string; business_id: string | null }>('SELECT id, business_id FROM menus WHERE id = ?', [
       menuId,
     ])
-    if (!menu || menu.business_id !== staff.businessId) throw new HttpError(404, 'Menu not found', 'NOT_FOUND')
+    if (!menu || menu.business_id !== businessId) throw new HttpError(404, 'Menu not found', 'NOT_FOUND')
     const screens = await deps.db.all<{ id: string }>('SELECT id FROM screens WHERE branch_id = ?', [branch.id])
     const now = new Date().toISOString()
     await deps.db.run('UPDATE screens SET menu_id = ?, updated_at = ? WHERE branch_id = ?', [menu.id, now, branch.id])
@@ -146,9 +156,11 @@ export function registerBranches(app: Hono<{ Variables: AppVars }>, deps: Deps):
   })
 
   app.post('/api/branches/:id/managers', async (c) => {
-    const owner = requireOwner(c.get('auth'))
-    const branch = await loadBranch(deps, c.req.param('id'), owner.businessId ?? '')
     const body = await readJson(c)
+    const auth = requireUser(c.get('auth'))
+    if (auth.role === 'BRANCH_MANAGER') throw new HttpError(403, 'Business account required', 'FORBIDDEN')
+    const businessId = scopedBusinessId(auth, typeof body.businessId === 'string' ? body.businessId : c.req.query('businessId'))
+    const branch = await loadBranch(deps, c.req.param('id'), businessId)
     const email = emailOf(body)
     const taken = await deps.db.get<{ id: string }>('SELECT id FROM users WHERE email = ?', [email])
     if (taken) throw new HttpError(409, 'An account with this email already exists', 'EMAIL_TAKEN')
@@ -162,7 +174,7 @@ export function registerBranches(app: Hono<{ Variables: AppVars }>, deps: Deps):
         await hashPassword(userPassword(body), deps.config.jwtSecret),
         requiredString(body, 'name', 80),
         'BRANCH_MANAGER',
-        owner.businessId,
+        businessId,
         branch.id,
         now,
       ],

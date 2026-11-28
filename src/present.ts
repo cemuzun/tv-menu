@@ -40,12 +40,13 @@ export function itemJson(item: MenuItemRow) {
   }
 }
 
-export function imageJson(image: MenuImageRow, url: string) {
+export function imageJson(image: MenuImageRow, url: string, screenIds: string[] = []) {
   return {
     id: image.id,
     url,
     sortOrder: image.sort_order,
     mimeType: image.mime_type,
+    screenIds,
   }
 }
 

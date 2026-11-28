@@ -28,10 +28,19 @@ export async function publishScreenRow(deps: Deps, screen: ScreenRow, origin: st
     ? await deps.db.get<MenuRow>('SELECT * FROM menus WHERE id = ?', [screen.menu_id])
     : undefined
   const images = menu
-    ? await deps.db.all<MenuImageRow>(
-        'SELECT * FROM menu_images WHERE menu_id = ? ORDER BY sort_order ASC, created_at ASC',
-        [menu.id],
-      )
+    ? menu.mode === 'IMAGES'
+      ? await deps.db.all<MenuImageRow & { place_order: number }>(
+          `SELECT i.*, p.sort_order AS place_order
+           FROM screen_images p
+           JOIN menu_images i ON i.id = p.image_id
+           WHERE p.screen_id = ? AND i.menu_id = ?
+           ORDER BY p.sort_order ASC, i.created_at ASC`,
+          [screen.id, menu.id],
+        )
+      : await deps.db.all<MenuImageRow>(
+          'SELECT * FROM menu_images WHERE menu_id = ? ORDER BY sort_order ASC, created_at ASC',
+          [menu.id],
+        )
     : []
   const items = menu
     ? await deps.db.all<MenuItemRow>(
@@ -47,6 +56,7 @@ export async function publishScreenRow(deps: Deps, screen: ScreenRow, origin: st
     screen.name,
     String(screen.slideshow_interval_sec || 10),
     screen.branch_id ?? '',
+    images.map((image) => image.id).join(','),
   ].join('|')
   const manifest: Manifest = {
     revision,
@@ -75,11 +85,14 @@ export async function publishScreenRow(deps: Deps, screen: ScreenRow, origin: st
             accentColor: menu.accent_color,
             backgroundColor: menu.background_color,
             textColor: menu.text_color,
-            images: images.map((image) => ({
-              id: image.id,
-              url: imageUrl(origin, image.storage_key, deps.config),
-              sortOrder: image.sort_order,
-            })),
+            images: images.map((image, index) => {
+              const placed = image as MenuImageRow & { place_order?: number }
+              return {
+                id: image.id,
+                url: imageUrl(origin, image.storage_key, deps.config),
+                sortOrder: typeof placed.place_order === 'number' ? placed.place_order : index,
+              }
+            }),
             items: items.map((item) => ({
               id: item.id,
               category: item.category,

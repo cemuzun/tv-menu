@@ -10,9 +10,9 @@ Dijital menü panosu. Kafe ve restoranlar televizyonda tam ekran menü gösterir
 2. Televizyondaki **QR kod** siteyi o ekranın düzenleme sayfasında açar (`/tv/KIMLIK`). Şifreyi yazınca menü düzenlenir.
 3. İşletme sitesinden hesap açar, birden fazla televizyonu kimlik + şifre ile ekler, hepsini panelden görür (çevrimiçi / çevrimdışı) ve menülerini günceller.
 
-Menü iki türlüdür: yüklenmiş hazır görseller (slayt) veya ürün + fiyat şablonu. Şablon, tasarımcıya ihtiyaç duymadan fiyat değiştirmeyi sağlar.
+Menü iki türlüdür: yüklenmiş hazır görseller (slayt) veya ürün + fiyat şablonu. Şablon, tasarımcıya ihtiyaç duymadan fiyat değiştirmeyi sağlar. PDF veya JPG yükledikten sonra her sayfanın hangi ekranda görüneceğini panelden seçersiniz. İşaretlenmeyen sayfa hiçbir ekranda çıkmaz.
 
-Ürün sahibi (süper yönetici) işletme açar ve aboneliği durdurup açar. Abonelik durunca televizyon menü yerine kısa bir duyuru gösterir.
+Süper yönetici girişten sonra işletme listesine düşer. Bir işletmeyi açınca şubelerine, ekranlarına ve menü yüklemeye panelden ulaşır. Aboneliği durdurunca televizyon menü yerine kısa bir duyuru gösterir.
 
 ### Ücretsiz yayın
 
@@ -146,7 +146,7 @@ npm start
 
 1. Open `/play/` (or install the APK / widget) and note the screen ID, password, and QR.
 2. Either scan the QR and edit that screen immediately, or create a business account and add the screen with the same ID and password.
-3. Add priced items, or switch the menu to images and upload boards. Assign a menu per TV from the dashboard.
+3. Add priced items, or choose **Menü yükle** on the business or a branch, upload a PDF or JPG, and tick which screens show each page. An unchecked page is shown nowhere. Each screen keeps its own order and slide interval.
 4. Change a price. The player picks it up on the next poll (about 5 seconds) without a reboot.
 5. As super admin, pause the business. The TV switches to the paused screen on the next poll.
 

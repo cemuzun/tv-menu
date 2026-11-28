@@ -24,6 +24,13 @@ const EXTRA = [
   'ALTER TABLE users ADD COLUMN branch_id TEXT',
   'CREATE INDEX IF NOT EXISTS idx_branches_business ON branches(business_id)',
   'CREATE INDEX IF NOT EXISTS idx_screens_branch ON screens(branch_id)',
+  `CREATE TABLE IF NOT EXISTS screen_images (
+    screen_id TEXT NOT NULL,
+    image_id TEXT NOT NULL,
+    sort_order INTEGER NOT NULL,
+    PRIMARY KEY (screen_id, image_id)
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_screen_images_image ON screen_images(image_id)',
 ]
 
 function ended(sql: string): string {
@@ -42,6 +49,18 @@ export async function migrate(db: Db): Promise<void> {
   }
   await remapLegacyScreenIds(db)
   await attachOrphanScreens(db)
+  await backfillScreenImages(db)
+}
+
+async function backfillScreenImages(db: Db): Promise<void> {
+  const existing = await db.get<{ screen_id: string }>('SELECT screen_id FROM screen_images LIMIT 1')
+  if (existing) return
+  await db.exec(
+    `INSERT INTO screen_images (screen_id, image_id, sort_order)
+     SELECT s.id, i.id, i.sort_order
+     FROM screens s
+     JOIN menu_images i ON i.menu_id = s.menu_id`,
+  )
 }
 
 async function remapLegacyScreenIds(db: Db): Promise<void> {

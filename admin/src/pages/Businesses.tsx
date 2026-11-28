@@ -12,7 +12,7 @@ type Business = {
   screenCount: number
 }
 
-export function Businesses({ t }: { t: (key: string) => string }) {
+export function Businesses({ t, go }: { t: (key: string) => string; go: (to: string) => void }) {
   const { lang } = useI18n()
   const [rows, setRows] = useState<Business[]>([])
   const [screens, setScreens] = useState<Screen[]>([])
@@ -104,9 +104,14 @@ export function Businesses({ t }: { t: (key: string) => string }) {
                 <td>{business.ownerEmail}</td>
                 <td>{business.screenCount}</td>
                 <td>
-                  <button type="button" className="secondary" onClick={() => void toggle(business)}>
-                    {business.active ? t('disable') : t('enable')}
-                  </button>
+                  <div className="row">
+                    <button type="button" onClick={() => go(`/app/businesses/${business.id}`)}>
+                      {t('openBusiness')}
+                    </button>
+                    <button type="button" className="secondary" onClick={() => void toggle(business)}>
+                      {business.active ? t('disable') : t('enable')}
+                    </button>
+                  </div>
                 </td>
               </tr>
             ))}

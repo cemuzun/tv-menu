@@ -1,5 +1,5 @@
 import type { Context, Hono } from 'hono'
-import { assertScreenAccess, requireAuth, requireOwner, requireStaff, requireSuper } from '../access.js'
+import { assertScreenAccess, requireAuth, requireOwner, requireUser, requireSuper, scopedBusinessId } from '../access.js'
 import { normalizeCode } from '../crypto.js'
 import { guardScreenPassword } from '../lockout.js'
 import { originOf, type AppVars, type Deps } from '../deps.js'
@@ -38,7 +38,10 @@ export function registerScreens(app: Hono<{ Variables: AppVars }>, deps: Deps): 
       const screen = await deps.db.get<ScreenRow>('SELECT * FROM screens WHERE id = ?', [auth.sub])
       rows = screen ? [screen] : []
     } else if (auth.role === 'SUPER_ADMIN') {
-      rows = await deps.db.all<ScreenRow>('SELECT * FROM screens ORDER BY created_at DESC')
+      const requested = c.req.query('businessId')
+      rows = requested
+        ? await deps.db.all<ScreenRow>('SELECT * FROM screens WHERE business_id = ? ORDER BY created_at DESC', [requested])
+        : await deps.db.all<ScreenRow>('SELECT * FROM screens ORDER BY created_at DESC')
     } else if (auth.role === 'BRANCH_MANAGER' && auth.branchId) {
       rows = await deps.db.all<ScreenRow>('SELECT * FROM screens WHERE business_id = ? AND branch_id = ? ORDER BY created_at DESC', [
         auth.businessId,
@@ -60,13 +63,14 @@ export function registerScreens(app: Hono<{ Variables: AppVars }>, deps: Deps): 
   })
 
   app.post('/api/screens/claim', async (c) => {
-    const staff = requireStaff(c.get('auth'))
     const body = await readJson(c)
+    const staff = requireUser(c.get('auth'))
+    const businessId = scopedBusinessId(staff, typeof body.businessId === 'string' ? body.businessId : undefined)
     const publicId = normalizeCode(typeof body.publicId === 'string' ? body.publicId : '')
     const password = typeof body.password === 'string' ? body.password.trim() : ''
     if (!publicId) throw new HttpError(401, 'Screen ID or password is wrong', 'BAD_LOGIN')
     const screen = await guardScreenPassword(c, deps, publicId, password)
-    if (screen.business_id && screen.business_id !== staff.businessId) {
+    if (screen.business_id && screen.business_id !== businessId) {
       throw new HttpError(409, 'This screen is already registered to another business', 'ALREADY_CLAIMED')
     }
     const name = requiredString(body, 'name', 60)
@@ -74,13 +78,13 @@ export function registerScreens(app: Hono<{ Variables: AppVars }>, deps: Deps): 
     const branch = await deps.db.get<{ id: string; business_id: string }>('SELECT id, business_id FROM branches WHERE id = ?', [
       branchId,
     ])
-    if (!branch || branch.business_id !== staff.businessId) throw new HttpError(404, 'Branch not found', 'NOT_FOUND')
+    if (!branch || branch.business_id !== businessId) throw new HttpError(404, 'Branch not found', 'NOT_FOUND')
     if (staff.role === 'BRANCH_MANAGER' && staff.branchId !== branch.id) {
       throw new HttpError(403, 'You can add screens only to your branch', 'FORBIDDEN')
     }
     const now = new Date().toISOString()
     await deps.db.run('UPDATE screens SET business_id = ?, branch_id = ?, name = ?, updated_at = ? WHERE id = ?', [
-      staff.businessId,
+      businessId,
       branch.id,
       name,
       now,
@@ -88,7 +92,7 @@ export function registerScreens(app: Hono<{ Variables: AppVars }>, deps: Deps): 
     ])
     if (screen.menu_id) {
       await deps.db.run('UPDATE menus SET business_id = ? WHERE id = ? AND business_id IS NULL', [
-        staff.businessId,
+        businessId,
         screen.menu_id,
       ])
     }
@@ -107,7 +111,7 @@ export function registerScreens(app: Hono<{ Variables: AppVars }>, deps: Deps): 
     const interval = body.slideshowIntervalSec === undefined ? screen.slideshow_interval_sec || 10 : screenIntervalOf(body.slideshowIntervalSec)
     let branchId = screen.branch_id
     if (typeof body.branchId === 'string') {
-      if (!auth || auth.typ !== 'user' || auth.role !== 'OWNER') {
+      if (!auth || auth.typ !== 'user' || (auth.role !== 'OWNER' && auth.role !== 'SUPER_ADMIN')) {
         throw new HttpError(403, 'Only the business owner can move screens', 'FORBIDDEN')
       }
       const branch = await deps.db.get<{ id: string; business_id: string }>('SELECT id, business_id FROM branches WHERE id = ?', [
