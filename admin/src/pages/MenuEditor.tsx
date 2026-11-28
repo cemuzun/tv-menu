@@ -1,9 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { api, centsToInput, type Menu, type MenuImage, type MenuItem, type Screen } from '../api'
+import { api, centsToInput, type Account, type Branch, type Menu, type MenuImage, type MenuItem, type Screen } from '../api'
 import { pagesOf } from '../raster'
+import { ScreenAttach } from './ScreenAttach'
 import { Banner, explain } from '../ui'
 
-type AssignScreen = { id: string; name: string; publicId: string; branchId: string | null }
+type AssignScreen = { id: string; name: string; publicId: string; branchId: string | null; branchName?: string | null }
 type Detail = { menu: Menu; images: MenuImage[]; items: MenuItem[]; screenCount: number; screens: AssignScreen[] }
 
 export function MenuEditor({
@@ -12,12 +13,14 @@ export function MenuEditor({
   go,
   backTo,
   screen,
+  role,
 }: {
   menuId: string
   t: (key: string) => string
   go: (to: string) => void
   backTo: string
   screen?: Screen
+  role?: Account['role']
 }) {
   const [detail, setDetail] = useState<Detail | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -25,6 +28,7 @@ export function MenuEditor({
   const [picks, setPicks] = useState<Record<string, string[]>>({})
   const [dragOver, setDragOver] = useState(false)
   const [mode, setMode] = useState<'IMAGES' | 'TEMPLATE'>('TEMPLATE')
+  const [branches, setBranches] = useState<Branch[]>([])
   const branchId = new URLSearchParams(window.location.search).get('branch') || ''
   const focusPages = new URLSearchParams(window.location.search).get('focus') === 'pages'
 
@@ -46,6 +50,10 @@ export function MenuEditor({
     for (const image of body.images) chosen[image.id] = image.screenIds ?? []
     setPicks(chosen)
     setMode(body.menu.mode)
+    if (body.menu.businessId && role) {
+      const listed = await api<{ branches: Branch[] }>(`/api/branches?businessId=${encodeURIComponent(body.menu.businessId)}`)
+      setBranches(listed.branches)
+    }
   }
 
   useEffect(() => {
@@ -417,8 +425,21 @@ export function MenuEditor({
           </div>
           <h2>{t('assignPages')}</h2>
           <p className="muted">{t('assignPagesHelp')}</p>
-          {detail.screens.filter((row) => !branchId || row.branchId === branchId).length === 0 ? (
-            <p className="muted">{t('noScreensForAssign')}</p>
+          {detail.screens.length === 0 ? (
+            <div className="grid">
+              <p className="muted">{t('noScreensForAssign')}</p>
+              {role ? (
+                <ScreenAttach
+                  t={t}
+                  businessId={detail.menu.businessId ?? undefined}
+                  branches={branches}
+                  preferredBranchId={branchId || undefined}
+                  superAdmin={role === 'SUPER_ADMIN'}
+                  onAdded={() => load()}
+                  setError={setError}
+                />
+              ) : null}
+            </div>
           ) : null}
           <div className="thumbs">
             {images.map((image, index) => (
@@ -429,24 +450,28 @@ export function MenuEditor({
                     {t('page')} {index + 1}
                   </strong>
                   <div className="grid">
-                    {detail.screens
-                      .filter((row) => !branchId || row.branchId === branchId)
-                      .map((row) => (
-                        <label className="check" key={row.id}>
-                          <input
-                            type="checkbox"
-                            checked={(picks[image.id] ?? []).includes(row.id)}
-                            onChange={(event) => {
-                              const current = picks[image.id] ?? []
-                              const next = event.target.checked
-                                ? [...current, row.id]
-                                : current.filter((id) => id !== row.id)
-                              setPicks({ ...picks, [image.id]: next })
-                            }}
-                          />
-                          {row.name}
-                        </label>
-                      ))}
+                    {screenGroups(detail.screens).map((group) => (
+                      <div className="grid" key={group.key}>
+                        <strong>{group.name}</strong>
+                        {group.screens.map((row) => (
+                          <label className="check" key={row.id}>
+                            <input
+                              type="checkbox"
+                              checked={(picks[image.id] ?? []).includes(row.id)}
+                              onChange={(event) => {
+                                const current = picks[image.id] ?? []
+                                const next = event.target.checked
+                                  ? [...current, row.id]
+                                  : current.filter((id) => id !== row.id)
+                                setPicks({ ...picks, [image.id]: next })
+                              }}
+                            />
+                            {row.name}
+                            <span className="meta">{row.publicId}</span>
+                          </label>
+                        ))}
+                      </div>
+                    ))}
                   </div>
                 <div className="row">
                   <button type="button" className="secondary" onClick={() => move('images', images.map((row) => row.id), index, -1)}>
@@ -488,7 +513,6 @@ export function MenuEditor({
                 void api(`/api/menus/${menuId}/placements`, {
                   method: 'PUT',
                   body: JSON.stringify({
-                    branchId: branchId || undefined,
                     pages: images.map((image) => ({ imageId: image.id, screenIds: picks[image.id] ?? [] })),
                   }),
                 })
@@ -502,4 +526,15 @@ export function MenuEditor({
       </section>
     </main>
   )
+}
+
+function screenGroups(screens: AssignScreen[]): Array<{ key: string; name: string; screens: AssignScreen[] }> {
+  const groups = new Map<string, { key: string; name: string; screens: AssignScreen[] }>()
+  for (const screen of screens) {
+    const key = screen.branchId ?? 'none'
+    const current = groups.get(key) ?? { key, name: screen.branchName || key, screens: [] }
+    current.screens.push(screen)
+    groups.set(key, current)
+  }
+  return [...groups.values()]
 }

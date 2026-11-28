@@ -31,7 +31,9 @@ export class ScreenHub {
 
   async fetch(request: Request): Promise<Response> {
     if (request.method === 'POST') {
-      this.broadcast(socketMessage('manifest'))
+      const command = await readCommand(request)
+      if (command.type === 'manifest') this.broadcast(socketMessage('manifest'))
+      else this.broadcast(JSON.stringify(command), 'player')
       return new Response('ok')
     }
     const upgrade = request.headers.get('Upgrade')
@@ -68,8 +70,9 @@ export class ScreenHub {
     if (message === 'ping') ws.send('pong')
   }
 
-  private broadcast(message: string): void {
-    for (const socket of this.ctx.getWebSockets()) {
+  private broadcast(message: string, role?: string): void {
+    const sockets = role ? this.ctx.getWebSockets(role) : this.ctx.getWebSockets()
+    for (const socket of sockets) {
       try {
         socket.send(message)
       } catch {
@@ -77,6 +80,22 @@ export class ScreenHub {
       }
     }
   }
+}
+
+async function readCommand(request: Request): Promise<{ type: 'manifest' } | { type: 'showCode'; seconds: number } | { type: 'credentials'; password: string }> {
+  try {
+    const body = (await request.json()) as { type?: unknown; seconds?: unknown; password?: unknown }
+    if (body.type === 'showCode') {
+      const seconds = Number(body.seconds)
+      return { type: 'showCode', seconds: Number.isFinite(seconds) ? Math.min(180, Math.max(10, Math.round(seconds))) : 150 }
+    }
+    if (body.type === 'credentials' && typeof body.password === 'string' && /^\d{4}$/.test(body.password)) {
+      return { type: 'credentials', password: body.password }
+    }
+  } catch {
+    // An empty notify stays a manifest refresh.
+  }
+  return { type: 'manifest' }
 }
 
 function publicIdFromPath(pathname: string): string {

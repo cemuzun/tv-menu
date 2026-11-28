@@ -8,9 +8,13 @@ export type Deps = {
   media: MediaStore
   config: Config
   serveAsset?: (request: Request) => Promise<Response | null>
-  notify?: (publicId: string) => Promise<void>
+  notify?: (publicId: string, command?: ScreenCommand) => Promise<void>
   live?: (request: Request) => Promise<Response>
 }
+
+export type ScreenCommand =
+  | { type: 'showCode'; seconds: number }
+  | { type: 'credentials'; password: string }
 
 export type AppVars = {
   auth: AuthToken | null

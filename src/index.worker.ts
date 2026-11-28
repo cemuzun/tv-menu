@@ -51,8 +51,12 @@ function getApp(env: WorkerBindings): Hono<{ Variables: AppVars }> {
         HEARTBEAT_MS: env.HEARTBEAT_MS,
         COOKIE_SECURE: env.COOKIE_SECURE ?? 'true',
       }),
-      notify: async (publicId) => {
-        await hubStub(env, publicId).fetch('https://screen-hub/notify', { method: 'POST' })
+      notify: async (publicId, command) => {
+        await hubStub(env, publicId).fetch('https://screen-hub/notify', {
+          method: 'POST',
+          headers: command ? { 'content-type': 'application/json' } : undefined,
+          body: command ? JSON.stringify(command) : undefined,
+        })
       },
       live: (request) => {
         const publicId = new URL(request.url).pathname.split('/').pop() || ''

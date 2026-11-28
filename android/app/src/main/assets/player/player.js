@@ -223,6 +223,16 @@
     })
   }
 
+  function paintCached(img, url) {
+    if (!url) return
+    cacheGet(url).then(function (blob) {
+      if (blob) img.src = URL.createObjectURL(blob)
+      else img.src = url
+    }).catch(function () {
+      img.src = url
+    })
+  }
+
   function warmImages(urls) {
     urls.forEach(function (url) {
       fetch(url)
@@ -394,7 +404,7 @@
     var menu = manifest.menu
     var images = menu && menu.images ? menu.images : []
     var items = menu && menu.items ? menu.items : []
-    var showQr = imageMode ? Boolean(manifest.screen && manifest.screen.showQr === true) : !manifest.screen || manifest.screen.showQr !== false
+    var showQr = imageMode ? false : !manifest.screen || manifest.screen.showQr !== false
     if ((!menu || (images.length === 0 && items.length === 0)) && state) {
       var setupName = manifest.screen && manifest.screen.name ? manifest.screen.name : ''
       stage.innerHTML =
@@ -433,11 +443,7 @@
         (showQr && state && state.qrSvg ? '<div class="qr live-qr">' + state.qrSvg + '</div>' : '') +
         '</div>'
       Array.prototype.forEach.call(stage.querySelectorAll('img'), function (img) {
-        var url = img.getAttribute('data-src')
-        img.src = url
-        cacheGet(url).then(function (blob) {
-          if (blob) img.src = URL.createObjectURL(blob)
-        })
+        paintCached(img, img.getAttribute('data-src'))
       })
       return
     }
@@ -515,9 +521,7 @@
       slide = 0
     }
     manifest = next
-    try {
-      localStorage.setItem('vitrin.manifest', JSON.stringify(next))
-    } catch (e) {}
+    storageSet('vitrin.manifest', JSON.stringify(next))
     if (next.manifestUrl && state && next.manifestUrl !== state.manifestUrl) {
       state.manifestUrl = next.manifestUrl
       saveState()
@@ -561,7 +565,7 @@
         stale = true
         if (!manifest) {
           try {
-            var cached = JSON.parse(localStorage.getItem('vitrin.manifest') || 'null')
+            var cached = JSON.parse(storageGet('vitrin.manifest') || 'null')
             if (cached) manifest = cached
           } catch (e) {}
         }
@@ -627,6 +631,16 @@
       try {
         data = JSON.parse(event.data)
       } catch (error) {}
+      if (data.type === 'showCode') {
+        showPairing(Number(data.seconds) || 150)
+        return
+      }
+      if (data.type === 'credentials' && state && typeof data.password === 'string') {
+        state.password = data.password
+        saveState()
+        if (document.getElementById('pair-overlay')) showPairing(30)
+        return
+      }
       if (!data.type || data.type === 'manifest') poll()
     }
     liveSocket.onclose = function () {
@@ -711,9 +725,7 @@
     resetting = true
     var finish = function () {
       storageRemove('vitrin.device')
-      try {
-        localStorage.removeItem('vitrin.manifest')
-      } catch (e) {}
+      storageRemove('vitrin.manifest')
       state = { serverUrl: serverUrl() }
       manifest = null
       shownRevision = ''
@@ -735,17 +747,88 @@
     renderSettings()
   }
 
-  document.addEventListener('keydown', function (event) {
+  var pairTimer = null
+  var holdTimer = null
+
+  function hidePairing() {
+    if (pairTimer) clearTimeout(pairTimer)
+    pairTimer = null
+    var overlay = document.getElementById('pair-overlay')
+    if (overlay) overlay.remove()
+  }
+
+  function showPairing(seconds) {
+    if (!state || !state.publicId) return
+    hidePairing()
+    var overlay = document.createElement('section')
+    overlay.id = 'pair-overlay'
+    overlay.className = 'setup pair-overlay'
+    overlay.innerHTML =
+      '<div><p class="kicker">Vitrin</p><h1>' +
+      esc(t('setup')) +
+      '</h1><div class="creds"><div data-testid="screen-id"><span class="kicker">' +
+      esc(t('screenId')) +
+      '</span><b>' +
+      esc(state.publicId) +
+      '</b></div><div data-testid="screen-password"><span class="kicker">' +
+      esc(t('password')) +
+      '</span><b>' +
+      esc(state.password || '') +
+      '</b></div></div><button type="button" id="pair-dismiss">' +
+      esc(t('close')) +
+      '</button></div><div class="qr" id="pair-qr"><p>' +
+      esc(t('scan')) +
+      '</p><p class="fine">' +
+      esc(state.editUrl || '') +
+      '</p></div>'
+    document.body.appendChild(overlay)
+    if (state.qrSvg) document.getElementById('pair-qr').insertAdjacentHTML('afterbegin', state.qrSvg)
+    document.getElementById('pair-dismiss').onclick = hidePairing
+    var stay = Math.max(5, Number(seconds) || 30)
+    pairTimer = setTimeout(hidePairing, stay * 1000)
+  }
+
+  function centerKey(event) {
     var key = event.key || ''
     var code = event.keyCode
-    if (key === 'Enter' || key === 'OK' || code === 13 || code === 23 || code === 66) {
-      if (document.activeElement && document.activeElement.tagName === 'INPUT') return
-      openSettings()
+    return key === 'Enter' || key === 'OK' || key === 'Accept' || code === 13 || code === 23 || code === 66
+  }
+
+  function menuKey(event) {
+    var key = event.key || ''
+    var code = event.keyCode
+    return key === 'Menu' || key === 'ContextMenu' || key === 'XF86Menu' || code === 18 || code === 82 || code === 1013
+  }
+
+  document.addEventListener('keydown', function (event) {
+    if (menuKey(event)) {
+      if (event.repeat) return
+      event.preventDefault()
+      showPairing(30)
+      return
     }
-    if (key === 'Escape' || code === 27 || code === 4) {
+    if (event.key === 'Escape' || event.keyCode === 27 || event.keyCode === 4 || event.keyCode === 10009) {
+      if (document.getElementById('pair-overlay')) {
+        hidePairing()
+        return
+      }
       settingsOpen = false
       renderSettings()
+      return
     }
+    if (!centerKey(event)) return
+    if (document.activeElement && document.activeElement.tagName === 'INPUT') return
+    if (event.repeat || holdTimer) return
+    holdTimer = setTimeout(function () {
+      holdTimer = null
+      showPairing(30)
+    }, 700)
+  })
+
+  document.addEventListener('keyup', function (event) {
+    if (!centerKey(event)) return
+    if (holdTimer) clearTimeout(holdTimer)
+    holdTimer = null
   })
 
   document.getElementById('awake-chip').onclick = openSettings
@@ -763,7 +846,7 @@
     else bootstrap()
   } else {
     try {
-      manifest = JSON.parse(localStorage.getItem('vitrin.manifest') || 'null')
+      manifest = JSON.parse(storageGet('vitrin.manifest') || 'null')
       if (manifest) {
         shownRevision = manifest.revision
         render()

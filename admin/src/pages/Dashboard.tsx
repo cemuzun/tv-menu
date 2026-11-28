@@ -1,8 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, type Account, type Branch, type Menu, type Screen } from '../api'
 import type { Lang } from '../i18n'
+import { showBranchManagers } from '../features'
 import { ResetPassword } from './Password'
-import { Banner, explain, formatSeen } from '../ui'
+import { ScreenAttach } from './ScreenAttach'
+import { Banner, explain, formatSeen, Modal } from '../ui'
 
 type View = 'business' | 'branch' | 'screen'
 type PageThumb = { id: string; url: string; sortOrder: number; menuName?: string }
@@ -283,17 +285,58 @@ function BusinessView({
   setError: (value: string | null) => void
   openUpload: (branchId?: string) => Promise<void>
 }) {
+  const [branchOpen, setBranchOpen] = useState(false)
   const active = business ? business.active : me.businessActive !== false
   const loose = screens.filter((screen) => !branches.some((branch) => branch.id === screen.branchId))
+  const people = showBranchManagers ? users : users.filter((user) => user.role !== 'BRANCH_MANAGER')
   return (
     <>
-      <div>
+      <div className="page-head">
+        {owner ? (
+          <button type="button" onClick={() => setBranchOpen(true)}>{t('addBranch')}</button>
+        ) : null}
+        <div>
         <h1>{title}</h1>
         <p className="muted">
           {active ? t('active') : t('paused')}
           {business?.ownerEmail ? ` · ${business.ownerEmail}` : ''}
         </p>
+        </div>
       </div>
+      {branchOpen && owner ? (
+        <Modal title={t('addBranch')} closeLabel={t('close')} onClose={() => setBranchOpen(false)}>
+          <form
+            className="grid"
+            onSubmit={(event) => {
+              event.preventDefault()
+              const formEl = event.currentTarget
+              const form = new FormData(formEl)
+              setError(null)
+              void api(q('/api/branches'), {
+                method: 'POST',
+                body: bodyOf({ name: String(form.get('name') || ''), address: String(form.get('address') || '') }),
+              })
+                .then(() => {
+                  formEl.reset()
+                  setBranchOpen(false)
+                  return reload()
+                })
+                .catch((caught: unknown) => setError(explain(t, caught)))
+            }}
+          >
+            <p className="muted">{t('branchHelp')}</p>
+            <label>
+              {t('branchName')}
+              <input name="name" required />
+            </label>
+            <label>
+              {t('address')}
+              <input name="address" />
+            </label>
+            <button type="submit" className="block">{t('addBranch')}</button>
+          </form>
+        </Modal>
+      ) : null}
       {me.role === 'SUPER_ADMIN' && business ? (
         <form
           className="card grid"
@@ -355,38 +398,6 @@ function BusinessView({
           )
         })}
       </section>
-      {owner ? (
-        <form
-          className="card grid"
-          onSubmit={(event) => {
-            event.preventDefault()
-            const formEl = event.currentTarget
-            const form = new FormData(formEl)
-            setError(null)
-            void api(q('/api/branches'), {
-              method: 'POST',
-              body: bodyOf({ name: String(form.get('name') || ''), address: String(form.get('address') || '') }),
-            })
-              .then(() => {
-                formEl.reset()
-                return reload()
-              })
-              .catch((caught: unknown) => setError(explain(t, caught)))
-          }}
-        >
-          <h2>{t('addBranch')}</h2>
-          <p className="muted">{t('branchHelp')}</p>
-          <label>
-            {t('branchName')}
-            <input name="name" required />
-          </label>
-          <label>
-            {t('address')}
-            <input name="address" />
-          </label>
-          <button type="submit" className="block">{t('addBranch')}</button>
-        </form>
-      ) : null}
       {owner && menus.length > 0 ? (
         <label className="card">
           {t('assignAll')}
@@ -398,7 +409,7 @@ function BusinessView({
               .then(() => reload())
               .catch((caught: unknown) => setError(explain(t, caught)))
           }}>
-            <option value="">{t('none')}</option>
+            <option value="">{t('pickMenu')}</option>
             {menus.map((menu) => (
               <option key={menu.id} value={menu.id}>{menu.name}</option>
             ))}
@@ -435,15 +446,18 @@ function BusinessView({
           ))}
         </section>
       ) : null}
-      {me.role !== 'BRANCH_MANAGER' && users.length > 0 ? (
+      {me.role !== 'BRANCH_MANAGER' && people.length > 0 ? (
         <section className="grid">
           <h2>{t('users')}</h2>
           <div className="card">
-            {users.map((user) => (
+            {people.map((user) => (
               <div className="row" key={user.id} style={{ justifyContent: 'space-between' }}>
                 <span>{user.name}</span>
                 <span className="meta">{user.email} · {user.role}</span>
-                {user.role !== 'SUPER_ADMIN' && (me.role === 'SUPER_ADMIN' || user.role === 'BRANCH_MANAGER') ? (
+                {user.role !== 'SUPER_ADMIN' && user.role !== 'BRANCH_MANAGER' && me.role === 'SUPER_ADMIN' ? (
+                  <ResetPassword userId={user.id} t={t} onDone={reload} setError={setError} />
+                ) : null}
+                {showBranchManagers && user.role === 'BRANCH_MANAGER' && (me.role === 'SUPER_ADMIN' || me.role === 'OWNER') ? (
                   <ResetPassword userId={user.id} t={t} onDone={reload} setError={setError} />
                 ) : null}
               </div>
@@ -752,6 +766,8 @@ function BranchView({
   setNotice: (value: string | null) => void
   openUpload: () => void
 }) {
+  const [addOpen, setAddOpen] = useState(false)
+  const menuChoices = [...menus].sort((left, right) => left.name.localeCompare(right.name, 'tr'))
   return (
     <>
       <div>
@@ -762,49 +778,57 @@ function BranchView({
         </p>
       </div>
       <button type="button" className="block" onClick={openUpload}>{t('uploadMenu')}</button>
-      {menus.length > 0 ? (
-        <label className="card">
-          {t('assignBranch')}
-          <select defaultValue="" onChange={(event) => {
-            const menuId = event.target.value
-            const select = event.target
-            if (!menuId) return
-            if (screens.length === 0) {
-              setNotice(t('assignEffectNone'))
+      <label className="card">
+        {t('assignBranch')}
+        <select defaultValue="" onChange={(event) => {
+          const menuId = event.target.value
+          const select = event.target
+          if (!menuId) return
+          if (screens.length === 0) {
+            setNotice(t('assignEffectNone'))
+            select.value = ''
+            return
+          }
+          setError(null)
+          void api<{ updated: number; screens: Array<{ name: string; pageCount: number; slideshowIntervalSec: number; mode: string }> }>(
+            q(`/api/branches/${branch.id}/assign`),
+            { method: 'POST', body: bodyOf({ menuId }) },
+          )
+            .then((result) => {
+              const lines = result.screens.map((row) => `${row.name}: ${displayMode(t, row.mode, row.pageCount, row.slideshowIntervalSec)}`)
+              setNotice(`${t('assignEffectDone')} ${lines.join(', ')}`)
               select.value = ''
-              return
-            }
-            setError(null)
-            void api<{ updated: number; screens: Array<{ name: string; pageCount: number; slideshowIntervalSec: number; mode: string }> }>(
-              q(`/api/branches/${branch.id}/assign`),
-              { method: 'POST', body: bodyOf({ menuId }) },
-            )
-              .then((result) => {
-                const lines = result.screens.map((row) => `${row.name}: ${displayMode(t, row.mode, row.pageCount, row.slideshowIntervalSec)}`)
-                setNotice(`${t('assignEffectDone')} ${lines.join(', ')}`)
-                select.value = ''
-                return reload()
-              })
-              .catch((caught: unknown) => setError(explain(t, caught)))
-          }}>
-            <option value="">{t('none')}</option>
-            {menus.map((menu) => (
-              <option key={menu.id} value={menu.id}>{menu.name}</option>
-            ))}
-          </select>
-          {screens.length === 0 ? <span className="muted">{t('assignEffectNone')}</span> : null}
-        </label>
-      ) : null}
+              return reload()
+            })
+            .catch((caught: unknown) => setError(explain(t, caught)))
+        }}>
+          <option value="">{t('pickMenu')}</option>
+          {menuChoices.map((menu) => (
+            <option key={menu.id} value={menu.id}>{menu.name}</option>
+          ))}
+        </select>
+        {menuChoices.length === 0 ? <span className="muted">{t('noMenus')}</span> : null}
+        {screens.length === 0 ? <span className="muted">{t('assignEffectNone')}</span> : null}
+      </label>
       <section className="grid">
         <h2>{t('dashboard')}</h2>
         {screens.length === 0 ? (
           <div className="card grid">
             <strong>{t('noScreens')}</strong>
             <p className="muted">{t('emptyScreensHelp')}</p>
-            {me.role === 'SUPER_ADMIN' ? (
-              <button type="button" className="secondary" onClick={() => go('/app/businesses')}>
-                {t('unclaimedTitle')}
-              </button>
+            {canAdd ? (
+              <ScreenAttach
+                t={t}
+                businessId={businessId}
+                branches={[{ id: branch.id, name: branch.name }]}
+                preferredBranchId={branch.id}
+                superAdmin={me.role === 'SUPER_ADMIN'}
+                onAdded={() => {
+                  setNotice(t('screenAdded'))
+                  return reload()
+                }}
+                setError={setError}
+              />
             ) : null}
           </div>
         ) : (
@@ -822,48 +846,26 @@ function BranchView({
             />
           ))
         )}
+        {screens.length > 0 && canAdd ? (
+          <button type="button" className="secondary" onClick={() => setAddOpen(true)}>{t('addScreen')}</button>
+        ) : null}
       </section>
-      {canAdd ? (
-        <form
-          className="card grid"
-          onSubmit={(event) => {
-            event.preventDefault()
-            const formEl = event.currentTarget
-            const form = new FormData(formEl)
-            setError(null)
-            void api(q('/api/screens/claim'), {
-              method: 'POST',
-              body: bodyOf({
-                publicId: String(form.get('publicId') || ''),
-                password: String(form.get('password') || ''),
-                name: String(form.get('name') || ''),
-                branchId: branch.id,
-              }),
-            })
-              .then(() => {
-                formEl.reset()
-                setNotice(t('screenAdded'))
-                return reload()
-              })
-              .catch((caught: unknown) => setError(explain(t, caught)))
-          }}
-        >
-          <h2>{t('addScreen')}</h2>
-          <p className="muted">{t('addScreenHelp')}</p>
-          <label>
-            {t('screenId')}
-            <input name="publicId" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} required />
-          </label>
-          <label>
-            {t('screenPassword')}
-            <input name="password" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} required />
-          </label>
-          <label>
-            {t('screenName')}
-            <input name="name" required placeholder="Kasa üstü" />
-          </label>
-          <button type="submit" className="block">{t('addScreen')}</button>
-        </form>
+      {addOpen ? (
+        <Modal title={t('addScreen')} closeLabel={t('close')} onClose={() => setAddOpen(false)}>
+          <ScreenAttach
+            t={t}
+            businessId={businessId}
+            branches={[{ id: branch.id, name: branch.name }]}
+            preferredBranchId={branch.id}
+            superAdmin={me.role === 'SUPER_ADMIN'}
+            onAdded={() => {
+              setAddOpen(false)
+              setNotice(t('screenAdded'))
+              return reload()
+            }}
+            setError={setError}
+          />
+        </Modal>
       ) : null}
       {owner ? (
         <form
@@ -906,7 +908,7 @@ function BranchView({
           </div>
         </form>
       ) : null}
-      {owner ? (
+      {showBranchManagers && owner ? (
         <form
           className="card grid"
           onSubmit={(event) => {
@@ -1114,6 +1116,18 @@ function ScreenView({
         <input name="confirm" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} required placeholder="0000" />
         <button type="submit">{t('setScreenPassword')}</button>
       </form>
+      <button
+        type="button"
+        className="block"
+        onClick={() => {
+          setError(null)
+          void api(`/api/screens/${screen.id}/show-code`, { method: 'POST' })
+            .then(() => setNotice(t('codeOnTv')))
+            .catch((caught: unknown) => setError(explain(t, caught)))
+        }}
+      >
+        {t('showCodeOnTv')}
+      </button>
       <button
         type="button"
         className="danger block"

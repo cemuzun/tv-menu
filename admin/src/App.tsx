@@ -146,6 +146,7 @@ export function App() {
           t={t}
           go={go}
           backTo={backTo}
+          role={account.role}
         />
       )
     }

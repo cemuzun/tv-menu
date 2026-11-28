@@ -127,6 +127,22 @@ button, input, a { cursor: auto; }
   letter-spacing: 0.04em;
   opacity: 0.78;
 }
+.pair-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  background: rgba(16, 14, 12, 0.94);
+}
+.pair-overlay button {
+  margin-top: 18px;
+  min-height: 64px;
+  padding: 12px 22px;
+  border: 0;
+  border-radius: 999px;
+  background: #e07a4c;
+  color: #1c1612;
+  font-size: 22px;
+}
 .slides { position: relative; min-height: 100vh; background: #000; }
 .slides .live-qr { position: fixed; right: 16px; bottom: 16px; width: 112px; padding: 8px; z-index: 2; }
 body[data-mode="images"] #awake-chip { opacity: 0.62; font-size: 11px; padding: 4px 8px; }
