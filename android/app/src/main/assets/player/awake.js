@@ -49,8 +49,8 @@
   function registerTizenKeys() {
     try {
       if (window.tizen && tizen.tvinputdevice && tizen.tvinputdevice.registerKeyBatch) {
-        tizen.tvinputdevice.registerKeyBatch(['Menu', 'Exit', 'Info'])
-        push('tizen.tvinputdevice.registerKeyBatch(Menu, Exit, Info)')
+        tizen.tvinputdevice.registerKeyBatch(['Menu', 'Info'])
+        push('tizen.tvinputdevice.registerKeyBatch(Menu, Info)')
       }
     } catch (error) {
       push('registerKeyBatch failed: ' + error)
