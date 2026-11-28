@@ -93,7 +93,8 @@ print(text.strip())
 PY
   exit 1
 fi
-if ! openssl pkcs12 -in "$DIST" -noout -passin pass:tizenpkcs12passfordsigner >/dev/null 2>"$WORK/openssl-dist.err"; then
+# The SDK distributor p12 uses RC2, which OpenSSL 3 only reads with -legacy.
+if ! openssl pkcs12 -in "$DIST" -noout -legacy -passin pass:tizenpkcs12passfordsigner >/dev/null 2>"$WORK/openssl-dist.err"; then
   echo "The SDK public distributor certificate did not open with the published SDK password." >&2
   cat "$WORK/openssl-dist.err" >&2
   exit 1
