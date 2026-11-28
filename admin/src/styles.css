@@ -154,6 +154,10 @@ textarea { min-height: 72px; resize: vertical; }
   border-radius: 14px;
   padding: 10px 12px;
 }
+.banner.ok { background: #e7f6ec; border-color: #b7dfc4; color: #1d6844; }
+.claim-card { border: 2px solid #c24d2c; }
+.branch-head { display: flex; justify-content: space-between; gap: 12px; align-items: end; flex-wrap: wrap; }
+.branch-head h2 { margin: 0; }
 
 .thumbs { display: grid; gap: 10px; }
 .thumb {

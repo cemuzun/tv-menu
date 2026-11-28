@@ -3,6 +3,7 @@ import type { Context, Hono } from 'hono'
 import { createBusinessWithOwner } from '../accounts.js'
 import { assertScreenAccess } from '../access.js'
 import { normalizeCode, signJwt, verifyPassword } from '../crypto.js'
+import { guardScreenPassword } from '../lockout.js'
 import type { AppVars, Deps } from '../deps.js'
 import { HttpError } from '../http.js'
 import { userJson, screenJson } from '../present.js'
@@ -34,6 +35,7 @@ async function issueUser(c: Context, deps: Deps, user: UserRow): Promise<string>
       sub: user.id,
       role: user.role,
       businessId: user.business_id,
+      branchId: user.branch_id,
       exp: Math.floor(Date.now() / 1000) + MONTH,
     },
     deps.config.jwtSecret,
@@ -114,14 +116,11 @@ export function registerSession(app: Hono<{ Variables: AppVars }>, deps: Deps, l
   })
 
   app.post('/api/screen-auth/login', async (c) => {
-    limit(c, 'screen-login', 30, 10 * 60 * 1000)
     const body = await readJson(c)
-    const publicId = normalizeCode(requiredString(body, 'publicId', 20))
-    const password = requiredString(body, 'password', 20)
+    const publicId = normalizeCode(typeof body.publicId === 'string' ? body.publicId : '')
+    const password = typeof body.password === 'string' ? body.password.trim() : ''
     if (!publicId) throw new HttpError(401, 'Screen ID or password is wrong', 'BAD_LOGIN')
-    const screen = await deps.db.get<ScreenRow>('SELECT * FROM screens WHERE public_id = ?', [publicId])
-    const ok = screen ? await verifyPassword(password, screen.password_hash, deps.config.jwtSecret) : false
-    if (!screen || !ok) throw new HttpError(401, 'Screen ID or password is wrong', 'BAD_LOGIN')
+    const screen = await guardScreenPassword(c, deps, publicId, password)
     const token = await signJwt(
       { typ: 'screen', sub: screen.id, publicId: screen.public_id, exp: Math.floor(Date.now() / 1000) + MONTH },
       deps.config.jwtSecret,

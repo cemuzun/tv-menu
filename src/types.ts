@@ -1,4 +1,4 @@
-export type UserRole = 'SUPER_ADMIN' | 'OWNER'
+export type UserRole = 'SUPER_ADMIN' | 'OWNER' | 'BRANCH_MANAGER'
 export type MenuMode = 'IMAGES' | 'TEMPLATE'
 export type Orientation = 'landscape' | 'portrait'
 
@@ -7,6 +7,7 @@ export type UserToken = {
   sub: string
   role: UserRole
   businessId: string | null
+  branchId: string | null
   exp: number
 }
 
@@ -27,6 +28,14 @@ export type BusinessRow = {
   created_at: string
 }
 
+export type BranchRow = {
+  id: string
+  business_id: string
+  name: string
+  address: string
+  created_at: string
+}
+
 export type UserRow = {
   id: string
   email: string
@@ -34,6 +43,7 @@ export type UserRow = {
   name: string
   role: UserRole
   business_id: string | null
+  branch_id: string | null
   created_at: string
 }
 
@@ -61,7 +71,10 @@ export type ScreenRow = {
   business_id: string | null
   name: string
   menu_id: string | null
+  branch_id: string | null
   orientation: Orientation
+  slideshow_interval_sec: number
+  connected: number
   last_seen_at: string | null
   updated_at: string
   created_at: string
@@ -116,6 +129,7 @@ export type Manifest = {
     name: string
     orientation: Orientation
     showQr: boolean
+    slideshowIntervalSec: number
   } | null
   menu: {
     id: string
@@ -145,7 +159,7 @@ export type Config = {
   cookieSecure: boolean
 }
 
-export const ONLINE_WITHIN_MS = 150_000
+export const ONLINE_WITHIN_MS = 16 * 60 * 1000
 export const SEEN_WRITE_INTERVAL_MS = 60_000
 export const PBKDF2_ITERATIONS = 15_000
 export const MAX_UPLOAD_BYTES = 6_000_000

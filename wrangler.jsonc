@@ -14,7 +14,7 @@
     "directory": "./public",
     "binding": "ASSETS",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/api/*", "/media/*", "/published/*"]
+    "run_worker_first": ["/api/*", "/apk", "/media/*", "/published/*"]
   },
   "d1_databases": [
     {
@@ -30,11 +30,22 @@
       "bucket_name": "vitrin-media"
     }
   ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "SCREEN_HUB", "class_name": "ScreenHub" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["ScreenHub"] }
+  ],
   "vars": {
     "SUPER_ADMIN_EMAIL": "cberkuzun@gmail.com",
     "SUPER_ADMIN_NAME": "Cem",
     "SEED_DEMO": "false",
     "POLL_INTERVAL_MS": "5000",
-    "HEARTBEAT_MS": "45000"
+    "HEARTBEAT_MS": "45000",
+    "R2_PUBLIC_BASE_URL": "https://pub-6b071bf314cb4924862316c5a774937d.r2.dev",
+    "PUBLIC_BASE_URL": "https://vitrin.cberkuzun.workers.dev",
+    "COOKIE_SECURE": "true"
   }
 }

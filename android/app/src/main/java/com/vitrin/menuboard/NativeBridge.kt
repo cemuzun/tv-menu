@@ -29,4 +29,13 @@ class NativeBridge(private val activity: MainActivity) {
     fun reassertAwake() {
         activity.runOnUiThread { activity.reassertAwake() }
     }
+
+    @JavascriptInterface
+    fun versionCode(): Int = BuildConfig.VERSION_CODE
+
+    @JavascriptInterface
+    fun offerUpdate(apkUrl: String) {
+        if (apkUrl.isBlank()) return
+        activity.runOnUiThread { AppUpdate.offer(activity, apkUrl) }
+    }
 }

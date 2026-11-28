@@ -3,6 +3,7 @@ import { createApp } from '../src/app.js'
 import type { Config } from '../src/types.js'
 import { openNodeDb } from '../src/db-node.js'
 import { MemoryMedia } from '../src/media.js'
+import { ANDROID_RELEASE } from '../src/release.js'
 import { SCHEMA_SQL } from '../src/schema.js'
 import { describe, expect, test } from 'vitest'
 
@@ -47,6 +48,25 @@ async function login(app: ReturnType<typeof makeApp>, email: string, password: s
 }
 
 describe('vitrin api', () => {
+  test('android release metadata matches the signed APK version', () => {
+    const gradle = readFileSync(new URL('../android/app/build.gradle.kts', import.meta.url), 'utf8')
+    expect(gradle).toContain(`versionCode = ${ANDROID_RELEASE.versionCode}`)
+    expect(gradle).toContain(`versionName = "${ANDROID_RELEASE.versionName}"`)
+  })
+
+  test('apk shortcut redirects and the version endpoint matches the release', async () => {
+    const app = makeApp()
+    const apk = await app.request('/apk')
+    expect(apk.status).toBe(302)
+    expect(apk.headers.get('location')).toBe(ANDROID_RELEASE.apkDownloadUrl)
+    const version = await app.request('/api/app/version')
+    expect(version.status).toBe(200)
+    const body = (await version.json()) as { versionCode: number; versionName: string; apkUrl: string }
+    expect(body.versionCode).toBe(ANDROID_RELEASE.versionCode)
+    expect(body.versionName).toBe(ANDROID_RELEASE.versionName)
+    expect(body.apkUrl).toBe('http://localhost/apk')
+  })
+
   test('schema file matches the embedded SQL', () => {
     const file = readFileSync(new URL('../migrations/0001_init.sql', import.meta.url), 'utf8')
     expect(file.trim()).toBe(SCHEMA_SQL.trim())
@@ -80,7 +100,8 @@ describe('vitrin api', () => {
       editUrl: string
       qrSvg: string
     }
-    expect(created.publicId).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}$/)
+    expect(created.publicId).toMatch(/^\d{4}$/)
+    expect(created.password).toMatch(/^\d{4}$/)
     expect(created.password).not.toBe(created.publicId)
     expect(created.editUrl).toBe(`http://tv.local/tv/${created.publicId}`)
     expect(created.qrSvg).toContain('<svg')
@@ -169,10 +190,17 @@ describe('vitrin api', () => {
 
     const boot = await app.request('/api/player/bootstrap', { method: 'POST' })
     const screen = (await boot.json()) as { publicId: string; password: string; manifestUrl: string }
+    const branchA = await app.request('/api/branches', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${cafeA.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Kadıköy', address: 'Moda' }),
+    })
+    expect(branchA.status).toBe(201)
+    const branch = (await branchA.json()) as { branch: { id: string } }
     const claimA = await app.request('/api/screens/claim', {
       method: 'POST',
       headers: { authorization: `Bearer ${cafeA.token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ publicId: screen.publicId, password: screen.password, name: 'Salon' }),
+      body: JSON.stringify({ publicId: screen.publicId, password: screen.password, name: 'Salon', branchId: branch.branch.id }),
     })
     expect(claimA.status).toBe(200)
     const claimB = await app.request('/api/screens/claim', {
@@ -253,13 +281,21 @@ describe('vitrin api', () => {
     const switched = await app.request(`/api/menus/${session.screen.menuId}`, {
       method: 'PATCH',
       headers: { authorization: `Bearer ${session.token}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ mode: 'IMAGES', slideshowIntervalSec: 8 }),
+      body: JSON.stringify({ mode: 'IMAGES' }),
     })
     expect(switched.status).toBe(200)
+    const paced = await app.request(`/api/screens/${session.screen.id}`, {
+      method: 'PATCH',
+      headers: { authorization: `Bearer ${session.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ slideshowIntervalSec: 8 }),
+    })
+    expect(paced.status).toBe(200)
     const manifest = (await (await app.request(new URL(boot.manifestUrl).pathname)).json()) as {
+      screen: { slideshowIntervalSec: number; showQr: boolean }
       menu: { mode: string; images: Array<{ url: string }>; slideshowIntervalSec: number }
     }
     expect(manifest.menu.mode).toBe('IMAGES')
+    expect(manifest.screen.slideshowIntervalSec).toBe(8)
     expect(manifest.menu.slideshowIntervalSec).toBe(8)
     expect(manifest.menu.images).toHaveLength(1)
 
@@ -269,5 +305,104 @@ describe('vitrin api', () => {
       body: JSON.stringify({ name: 'Nope', price: 1 }),
     })
     expect(blocked.status).toBe(404)
+  })
+
+  test('a screen locks after five wrong passwords and a branch groups its screens', async () => {
+    const app = makeApp()
+    const owner = await login(app, 'cem@vitrin.local', 'super-secret-1')
+    const signup = await app.request('/api/auth/signup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'sube@cafe.test', password: 'password1', name: 'Owner', businessName: 'Burger 61' }),
+    })
+    const cafe = (await signup.json()) as { token: string }
+    const created = await app.request('/api/branches', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${cafe.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Kadıköy' }),
+    })
+    const branch = (await created.json()) as { branch: { id: string } }
+    const other = await app.request('/api/branches', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${cafe.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Beşiktaş', address: 'Barbaros' }),
+    })
+    const second = (await other.json()) as { branch: { id: string } }
+    const boot = (await (await app.request('/api/player/bootstrap', { method: 'POST' })).json()) as {
+      publicId: string
+      password: string
+      manifestUrl: string
+    }
+    const wrongPassword = boot.password === '0000' ? '1111' : '0000'
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const wrong = await app.request('/api/screen-auth/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.10' },
+        body: JSON.stringify({ publicId: boot.publicId, password: wrongPassword }),
+      })
+      expect(wrong.status).toBe(401)
+    }
+    const locked = await app.request('/api/screen-auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.10' },
+      body: JSON.stringify({ publicId: boot.publicId, password: boot.password }),
+    })
+    expect(locked.status).toBe(429)
+    expect(((await locked.json()) as { code: string }).code).toBe('LOCKED')
+
+    const fresh = (await (await app.request('/api/player/bootstrap', { method: 'POST' })).json()) as {
+      publicId: string
+      password: string
+    }
+    const claim = await app.request('/api/screens/claim', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${cafe.token}`, 'content-type': 'application/json', 'cf-connecting-ip': '203.0.113.20' },
+      body: JSON.stringify({ publicId: fresh.publicId, password: fresh.password, name: 'Kasa üstü', branchId: branch.branch.id }),
+    })
+    expect(claim.status).toBe(200)
+    const screen = (await claim.json()) as { screen: { id: string; name: string; branchId: string } }
+    expect(screen.screen.name).toBe('Kasa üstü')
+    const moved = await app.request(`/api/screens/${screen.screen.id}`, {
+      method: 'PATCH',
+      headers: { authorization: `Bearer ${cafe.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ branchId: second.branch.id }),
+    })
+    expect(moved.status).toBe(200)
+    const menu = await app.request('/api/menus', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${cafe.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Ortak', mode: 'IMAGES' }),
+    })
+    const menuId = ((await menu.json()) as { menu: { id: string } }).menu.id
+    const bulk = await app.request(`/api/branches/${second.branch.id}/assign`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${cafe.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ menuId }),
+    })
+    expect(bulk.status).toBe(200)
+    const listed = (await (
+      await app.request('/api/branches', { headers: { authorization: `Bearer ${cafe.token}` } })
+    ).json()) as { branches: Array<{ name: string; screenCount: number }> }
+    expect(listed.branches.find((row) => row.name === 'Beşiktaş')?.screenCount).toBe(1)
+    const blocked = await app.request(`/api/branches/${second.branch.id}`, {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${cafe.token}` },
+    })
+    expect(blocked.status).toBe(409)
+    expect(owner).toBeTruthy()
+  })
+
+  test('publishing notifies the screen hub', async () => {
+    const notes: string[] = []
+    const app = createApp({
+      db: openNodeDb(':memory:'),
+      media: new MemoryMedia(),
+      config: testConfig(),
+      notify: async (publicId) => {
+        notes.push(publicId)
+      },
+    })
+    const boot = (await (await app.request('/api/player/bootstrap', { method: 'POST' })).json()) as { publicId: string }
+    expect(notes).toEqual([boot.publicId])
   })
 })

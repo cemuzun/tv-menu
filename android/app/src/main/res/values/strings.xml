@@ -4,4 +4,8 @@
     <string name="notif_title">Vitrin menüsü açık</string>
     <string name="notif_text">Ekran uyanık tutuluyor.</string>
     <string name="channel_name">Ekran uyanık</string>
+    <string name="update_title">Vitrin güncellemesi</string>
+    <string name="update_body">Yeni sürüm hazır. Yüklemek ekibin kullandığı imzayı değiştirmez.</string>
+    <string name="update_install">Yükle</string>
+    <string name="update_later">Sonra</string>
 </resources>

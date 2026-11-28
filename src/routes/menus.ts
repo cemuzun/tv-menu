@@ -1,5 +1,5 @@
 import type { Context, Hono } from 'hono'
-import { assertMenuAccess, requireAuth, requireUser } from '../access.js'
+import { assertMenuAccess, requireAuth, requireStaff, requireUser } from '../access.js'
 import { imageUrl, originOf, type AppVars, type Deps } from '../deps.js'
 import { HttpError } from '../http.js'
 import { publishMenuScreens } from '../publish.js'
@@ -38,7 +38,7 @@ export function registerMenus(app: Hono<{ Variables: AppVars }>, deps: Deps): vo
     let rows: MenuRow[] = []
     if (auth.typ === 'user' && auth.role === 'SUPER_ADMIN') {
       rows = await deps.db.all<MenuRow>('SELECT * FROM menus ORDER BY updated_at DESC')
-    } else if (auth.typ === 'user' && auth.businessId) {
+    } else if (auth.typ === 'user' && (auth.role === 'OWNER' || auth.role === 'BRANCH_MANAGER') && auth.businessId) {
       rows = await deps.db.all<MenuRow>('SELECT * FROM menus WHERE business_id = ? ORDER BY updated_at DESC', [
         auth.businessId,
       ])
@@ -53,8 +53,7 @@ export function registerMenus(app: Hono<{ Variables: AppVars }>, deps: Deps): vo
   })
 
   app.post('/api/menus', async (c) => {
-    const user = requireUser(c.get('auth'))
-    if (user.role !== 'OWNER' || !user.businessId) throw new HttpError(403, 'Business account required', 'FORBIDDEN')
+    const user = requireStaff(c.get('auth'))
     const body = await readJson(c)
     const now = new Date().toISOString()
     const id = crypto.randomUUID()

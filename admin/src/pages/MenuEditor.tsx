@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, centsToInput, type Menu, type MenuImage, type MenuItem, type Screen } from '../api'
+import { pagesOf } from '../raster'
 import { Banner, explain } from '../ui'
 
 type Detail = { menu: Menu; images: MenuImage[]; items: MenuItem[]; screenCount: number }
@@ -67,6 +68,7 @@ export function MenuEditor({
           body: JSON.stringify({
             name: String(form.get('screenName') || screen.name),
             orientation: String(form.get('orientation') || screen.orientation),
+            slideshowIntervalSec: Number(form.get('screenInterval') || screen.slideshowIntervalSec || 10),
           }),
         })
       }
@@ -142,12 +144,18 @@ export function MenuEditor({
   }
 
   async function upload(file: File, imageId?: string): Promise<void> {
-    const form = new FormData()
-    form.set('file', file)
-    const path = imageId ? `/api/menus/${menuId}/images/${imageId}/replace` : `/api/menus/${menuId}/images`
     setError(null)
     try {
-      await api(path, { method: 'POST', body: form })
+      const pages = imageId ? [file] : await pagesOf(file)
+      for (const page of pages) {
+        const form = new FormData()
+        form.set('file', page)
+        const path = imageId ? `/api/menus/${menuId}/images/${imageId}/replace` : `/api/menus/${menuId}/images`
+        await api(path, { method: 'POST', body: form })
+      }
+      if (!imageId && detail?.menu.mode !== 'IMAGES') {
+        await api(`/api/menus/${menuId}`, { method: 'PATCH', body: JSON.stringify({ mode: 'IMAGES', showQr: false }) })
+      }
       await load()
     } catch (caught) {
       setError(explain(t, caught))
@@ -170,7 +178,10 @@ export function MenuEditor({
         <button type="button" className="secondary" onClick={() => go(backTo)}>
           {t('back')}
         </button>
-        <h1>{menu.name}</h1>
+        <div>
+          <h1>{screen ? screen.name : menu.name}</h1>
+          {screen ? <p className="muted">{menu.name}</p> : null}
+        </div>
       </div>
       <Banner message={error} />
       {screenCount > 1 ? <p className="banner">{t('sharedMenu')}</p> : null}
@@ -187,6 +198,10 @@ export function MenuEditor({
                 <option value="landscape">{t('landscape')}</option>
                 <option value="portrait">{t('portrait')}</option>
               </select>
+            </label>
+            <label>
+              {t('slideshowScreen')}
+              <input name="screenInterval" type="number" min={3} max={300} defaultValue={screen.slideshowIntervalSec || 10} />
             </label>
           </div>
         ) : null}
@@ -210,7 +225,7 @@ export function MenuEditor({
           </label>
           <label>
             {t('slideshow')}
-            <input name="slideshowIntervalSec" type="number" min={3} max={600} defaultValue={menu.slideshowIntervalSec} />
+            <input name="slideshowIntervalSec" type="number" min={3} max={300} defaultValue={screen?.slideshowIntervalSec || menu.slideshowIntervalSec} />
           </label>
         </div>
         <div className="grid two">
@@ -332,7 +347,7 @@ export function MenuEditor({
             {t('upload')}
             <input
               type="file"
-              accept="image/png,image/jpeg,image/webp,image/gif"
+              accept="image/png,image/jpeg,.jpg,.jpeg,.png,application/pdf"
               hidden
               onChange={(event) => {
                 const file = event.target.files?.[0]
@@ -356,7 +371,7 @@ export function MenuEditor({
                     {t('replace')}
                     <input
                       type="file"
-                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      accept="image/png,image/jpeg,.jpg,.jpeg,.png,application/pdf"
                       hidden
                       onChange={(event) => {
                         const file = event.target.files?.[0]

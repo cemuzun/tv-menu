@@ -1,12 +1,13 @@
 import type { Context, Hono } from 'hono'
-import { assertScreenAccess, requireAuth, requireOwner, requireSuper } from '../access.js'
-import { normalizeCode, verifyPassword } from '../crypto.js'
+import { assertScreenAccess, requireAuth, requireOwner, requireStaff, requireSuper } from '../access.js'
+import { normalizeCode } from '../crypto.js'
+import { guardScreenPassword } from '../lockout.js'
 import { originOf, type AppVars, type Deps } from '../deps.js'
 import { HttpError } from '../http.js'
 import { publishRemoved, publishScreenById } from '../publish.js'
 import { screenJson } from '../present.js'
 import type { AuthToken, MenuRow, ScreenRow } from '../types.js'
-import { asObject, optionalString, orientationOf, requiredString } from '../validate.js'
+import { asObject, optionalString, orientationOf, requiredString, screenIntervalOf } from '../validate.js'
 
 async function readJson(c: Context): Promise<Record<string, unknown>> {
   try {
@@ -38,6 +39,11 @@ export function registerScreens(app: Hono<{ Variables: AppVars }>, deps: Deps): 
       rows = screen ? [screen] : []
     } else if (auth.role === 'SUPER_ADMIN') {
       rows = await deps.db.all<ScreenRow>('SELECT * FROM screens ORDER BY created_at DESC')
+    } else if (auth.role === 'BRANCH_MANAGER' && auth.branchId) {
+      rows = await deps.db.all<ScreenRow>('SELECT * FROM screens WHERE business_id = ? AND branch_id = ? ORDER BY created_at DESC', [
+        auth.businessId,
+        auth.branchId,
+      ])
     } else if (auth.businessId) {
       rows = await deps.db.all<ScreenRow>('SELECT * FROM screens WHERE business_id = ? ORDER BY created_at DESC', [
         auth.businessId,
@@ -54,28 +60,35 @@ export function registerScreens(app: Hono<{ Variables: AppVars }>, deps: Deps): 
   })
 
   app.post('/api/screens/claim', async (c) => {
-    const owner = requireOwner(c.get('auth'))
+    const staff = requireStaff(c.get('auth'))
     const body = await readJson(c)
-    const publicId = normalizeCode(requiredString(body, 'publicId', 20))
-    const password = requiredString(body, 'password', 20)
+    const publicId = normalizeCode(typeof body.publicId === 'string' ? body.publicId : '')
+    const password = typeof body.password === 'string' ? body.password.trim() : ''
     if (!publicId) throw new HttpError(401, 'Screen ID or password is wrong', 'BAD_LOGIN')
-    const screen = await deps.db.get<ScreenRow>('SELECT * FROM screens WHERE public_id = ?', [publicId])
-    const ok = screen ? await verifyPassword(password, screen.password_hash, deps.config.jwtSecret) : false
-    if (!screen || !ok) throw new HttpError(401, 'Screen ID or password is wrong', 'BAD_LOGIN')
-    if (screen.business_id && screen.business_id !== owner.businessId) {
+    const screen = await guardScreenPassword(c, deps, publicId, password)
+    if (screen.business_id && screen.business_id !== staff.businessId) {
       throw new HttpError(409, 'This screen is already registered to another business', 'ALREADY_CLAIMED')
     }
+    const name = requiredString(body, 'name', 60)
+    const branchId = requiredString(body, 'branchId', 80)
+    const branch = await deps.db.get<{ id: string; business_id: string }>('SELECT id, business_id FROM branches WHERE id = ?', [
+      branchId,
+    ])
+    if (!branch || branch.business_id !== staff.businessId) throw new HttpError(404, 'Branch not found', 'NOT_FOUND')
+    if (staff.role === 'BRANCH_MANAGER' && staff.branchId !== branch.id) {
+      throw new HttpError(403, 'You can add screens only to your branch', 'FORBIDDEN')
+    }
     const now = new Date().toISOString()
-    const name = optionalString(body, 'name', 60)
-    await deps.db.run('UPDATE screens SET business_id = ?, name = ?, updated_at = ? WHERE id = ?', [
-      owner.businessId,
-      name && name.length > 0 ? name : screen.name,
+    await deps.db.run('UPDATE screens SET business_id = ?, branch_id = ?, name = ?, updated_at = ? WHERE id = ?', [
+      staff.businessId,
+      branch.id,
+      name,
       now,
       screen.id,
     ])
     if (screen.menu_id) {
       await deps.db.run('UPDATE menus SET business_id = ? WHERE id = ? AND business_id IS NULL', [
-        owner.businessId,
+        staff.businessId,
         screen.menu_id,
       ])
     }
@@ -88,25 +101,42 @@ export function registerScreens(app: Hono<{ Variables: AppVars }>, deps: Deps): 
   app.patch('/api/screens/:id', async (c) => {
     const screen = await assertScreenAccess(deps.db, c.get('auth'), c.req.param('id'))
     const body = await readJson(c)
+    const auth = c.get('auth')
     const name = optionalString(body, 'name', 60)
     const orientation = body.orientation === undefined ? undefined : orientationOf(body.orientation)
+    const interval = body.slideshowIntervalSec === undefined ? screen.slideshow_interval_sec || 10 : screenIntervalOf(body.slideshowIntervalSec)
+    let branchId = screen.branch_id
+    if (typeof body.branchId === 'string') {
+      if (!auth || auth.typ !== 'user' || auth.role !== 'OWNER') {
+        throw new HttpError(403, 'Only the business owner can move screens', 'FORBIDDEN')
+      }
+      const branch = await deps.db.get<{ id: string; business_id: string }>('SELECT id, business_id FROM branches WHERE id = ?', [
+        body.branchId,
+      ])
+      if (!branch || branch.business_id !== screen.business_id) throw new HttpError(404, 'Branch not found', 'NOT_FOUND')
+      branchId = branch.id
+    }
     let menuId = screen.menu_id
     if (body.menuId === null) menuId = null
     if (typeof body.menuId === 'string') {
-      const auth = c.get('auth')
       if (!auth || auth.typ !== 'user') throw new HttpError(403, 'Only the business account can assign menus', 'FORBIDDEN')
       const menu = await deps.db.get<MenuRow>('SELECT * FROM menus WHERE id = ?', [body.menuId])
       if (!menu || menu.business_id !== screen.business_id) throw new HttpError(404, 'Menu not found', 'NOT_FOUND')
       menuId = menu.id
     }
     const now = new Date().toISOString()
-    await deps.db.run('UPDATE screens SET name = ?, orientation = ?, menu_id = ?, updated_at = ? WHERE id = ?', [
-      name && name.length > 0 ? name : screen.name,
-      orientation ?? screen.orientation,
-      menuId,
-      now,
-      screen.id,
-    ])
+    await deps.db.run(
+      'UPDATE screens SET name = ?, orientation = ?, menu_id = ?, branch_id = ?, slideshow_interval_sec = ?, updated_at = ? WHERE id = ?',
+      [
+        name && name.length > 0 ? name : screen.name,
+        orientation ?? screen.orientation,
+        menuId,
+        branchId,
+        interval,
+        now,
+        screen.id,
+      ],
+    )
     await publishScreenById(deps, screen.id, originOf(c, deps.config))
     const updated = await deps.db.get<ScreenRow>('SELECT * FROM screens WHERE id = ?', [screen.id])
     if (!updated) throw new HttpError(404, 'Screen not found', 'NOT_FOUND')
@@ -117,7 +147,10 @@ export function registerScreens(app: Hono<{ Variables: AppVars }>, deps: Deps): 
     const auth = c.get('auth')
     const screen = await assertScreenAccess(deps.db, auth, c.req.param('id'))
     if (!auth || auth.typ === 'screen') throw new HttpError(403, 'The business account removes screens', 'FORBIDDEN')
-    if (auth.role !== 'SUPER_ADMIN') requireOwner(auth)
+    if (auth.role === 'BRANCH_MANAGER' && auth.branchId !== screen.branch_id) {
+      throw new HttpError(403, 'You can remove screens only from your branch', 'FORBIDDEN')
+    }
+    if (auth.role !== 'SUPER_ADMIN' && auth.role !== 'OWNER' && auth.role !== 'BRANCH_MANAGER') requireOwner(auth)
     await deps.db.run('DELETE FROM screens WHERE id = ?', [screen.id])
     await publishRemoved(deps, screen.public_id, originOf(c, deps.config))
     return c.json({ ok: true })

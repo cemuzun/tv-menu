@@ -20,6 +20,8 @@ android/local.properties
 android/.idea/
 *.apk
 *.idsig
+*.keystore
+*.jks
 
 tizen/.sign/
 dist-pkg/

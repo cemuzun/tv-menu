@@ -85,6 +85,11 @@
   var resetArmed = false
   var slide = 0
   var slideTimer = null
+  var liveSocket = null
+  var liveAttempt = 0
+  var liveTimer = null
+  var lastMode = ''
+  var FALLBACK_MS = 15 * 60 * 1000
   var pollTimer = null
   var heartTimer = null
   var shownRevision = ''
@@ -373,6 +378,10 @@
       return
     }
     document.body.setAttribute('data-orientation', manifest.screen && manifest.screen.orientation === 'portrait' ? 'portrait' : 'landscape')
+    var imageMode = Boolean(manifest.menu && manifest.menu.mode === 'IMAGES' && manifest.menu.images && manifest.menu.images.length)
+    document.body.setAttribute('data-mode', imageMode ? 'images' : 'board')
+    if (imageMode && lastMode !== 'images' && window.VitrinAwake) VitrinAwake.kick()
+    lastMode = imageMode ? 'images' : 'board'
     if (manifest.removed) {
       stage.innerHTML = '<section class="message"><div><p class="kicker">Vitrin</p><h1>' + esc(t('removed')) + '</h1></div></section>'
       return
@@ -384,12 +393,15 @@
     var menu = manifest.menu
     var images = menu && menu.images ? menu.images : []
     var items = menu && menu.items ? menu.items : []
-    var showQr = !manifest.screen || manifest.screen.showQr !== false
+    var showQr = imageMode ? Boolean(manifest.screen && manifest.screen.showQr === true) : !manifest.screen || manifest.screen.showQr !== false
     if ((!menu || (images.length === 0 && items.length === 0)) && state) {
+      var setupName = manifest.screen && manifest.screen.name ? manifest.screen.name : ''
       stage.innerHTML =
         '<section class="setup"><div><p class="kicker">' +
         esc(t('kicker')) +
-        '</p><h1>' +
+        '</p>' +
+        (setupName ? '<p class="screen-name" data-testid="screen-name">' + esc(setupName) + '</p>' : '') +
+        '<h1>' +
         esc(t('setup')) +
         '</h1><p class="fine">' +
         esc(t('empty')) +
@@ -417,7 +429,7 @@
             return '<img alt="" data-src="' + esc(image.url) + '" class="' + (i === slide % images.length ? 'on' : '') + '">'
           })
           .join('') +
-        (showQr && state && state.qrSvg ? '<div class="qr" style="position:fixed;right:16px;bottom:16px;width:112px;padding:8px">' + state.qrSvg + '</div>' : '') +
+        (showQr && state && state.qrSvg ? '<div class="qr live-qr">' + state.qrSvg + '</div>' : '') +
         '</div>'
       Array.prototype.forEach.call(stage.querySelectorAll('img'), function (img) {
         var url = img.getAttribute('data-src')
@@ -519,7 +531,7 @@
     if (!manifest || !manifest.menu || manifest.menu.mode !== 'IMAGES') return
     var images = manifest.menu.images || []
     if (images.length < 2) return
-    var seconds = manifest.menu.slideshowIntervalSec || 10
+    var seconds = (manifest.screen && manifest.screen.slideshowIntervalSec) || manifest.menu.slideshowIntervalSec || 10
     slideTimer = setInterval(function () {
       var nodes = document.querySelectorAll('.slides img')
       if (!nodes.length) return
@@ -552,7 +564,25 @@
       })
   }
 
+  function checkAppUpdate() {
+    if (!window.VitrinNative || !VitrinNative.versionCode || !VitrinNative.offerUpdate) return
+    var server = serverUrl()
+    if (!server) return
+    var current = Number(VitrinNative.versionCode())
+    if (!current) return
+    fetch(server + '/api/app/version', { cache: 'no-store' })
+      .then(function (res) {
+        return res.ok ? res.json() : null
+      })
+      .then(function (body) {
+        if (!body || Number(body.versionCode) <= current) return
+        VitrinNative.offerUpdate(body.apkUrl || server + '/apk')
+      })
+      .catch(function () {})
+  }
+
   function heartbeat() {
+    if (liveSocket && liveSocket.readyState === 1) return
     if (!state || !state.deviceToken) return
     fetch(serverUrl() + '/api/player/heartbeat', {
       method: 'POST',
@@ -560,15 +590,60 @@
     }).catch(function () {})
   }
 
+  function liveUrl() {
+    var http = serverUrl()
+    if (!http || !state || !state.publicId) return ''
+    return http.replace(/^http/, 'ws') + '/api/live/' + encodeURIComponent(state.publicId) + '?role=player'
+  }
+
+  function scheduleLive() {
+    if (liveTimer) clearTimeout(liveTimer)
+    var delay = Math.min(30000, 1000 * Math.pow(2, liveAttempt))
+    liveAttempt += 1
+    liveTimer = setTimeout(connectLive, delay)
+  }
+
+  function connectLive() {
+    var url = liveUrl()
+    if (!url || !window.WebSocket) return
+    if (liveSocket && (liveSocket.readyState === 0 || liveSocket.readyState === 1)) return
+    try {
+      liveSocket = new WebSocket(url)
+    } catch (error) {
+      scheduleLive()
+      return
+    }
+    liveSocket.onopen = function () {
+      liveAttempt = 0
+      poll()
+    }
+    liveSocket.onmessage = function (event) {
+      var data = {}
+      try {
+        data = JSON.parse(event.data)
+      } catch (error) {}
+      if (!data.type || data.type === 'manifest') poll()
+    }
+    liveSocket.onclose = function () {
+      liveSocket = null
+      scheduleLive()
+    }
+    liveSocket.onerror = function () {
+      try {
+        liveSocket.close()
+      } catch (error) {}
+    }
+  }
+
   function armLoops() {
     if (pollTimer) clearInterval(pollTimer)
     if (heartTimer) clearInterval(heartTimer)
-    var pollMs = (manifest && manifest.pollIntervalMs) || (state && state.pollIntervalMs) || 5000
-    var heartMs = (manifest && manifest.heartbeatMs) || (state && state.heartbeatMs) || 45000
     poll()
     heartbeat()
-    pollTimer = setInterval(poll, pollMs)
-    heartTimer = setInterval(heartbeat, heartMs)
+    checkAppUpdate()
+    pollTimer = setInterval(poll, FALLBACK_MS)
+    heartTimer = setInterval(heartbeat, FALLBACK_MS)
+    connectLive()
   }
 
   function afterBootstrap(body) {

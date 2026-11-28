@@ -70,7 +70,7 @@ Demo işletme (yalnızca `SEED_DEMO=true`): `demo@vitrin.local` / `demokafe1`
 
 ## English
 
-Vitrin is a multi-tenant menu board. Each restaurant is a business. TVs are screens with a public screen ID and a screen password. Owners edit prices in a phone browser. Players poll a published manifest about every 5 seconds and keep the last menu on disk when the network drops.
+Vitrin is a multi-tenant menu board. Each restaurant is a business with branches. TVs are screens with a 4-digit screen ID and a 4-digit password. Owners edit prices in a phone browser. A Durable Object pushes “manifest updated” over a WebSocket; the TV then fetches the manifest and images from R2. If the socket drops, the player reconnects with backoff and falls back to a poll every 15 minutes. The last menu stays on disk when the network drops.
 
 ### Architecture
 
@@ -96,13 +96,13 @@ Hono API  ── SQLite (node:sqlite locally, D1 on Cloudflare)
 
 Tenants are isolated by `business_id`. A screen password session can edit only that screen’s current menu. Passwords are PBKDF2-SHA256 (15k iterations) over an HMAC keyed by `JWT_SECRET`, so a copied database is not enough to test guesses. The iteration count stays inside the Workers Free 10 ms CPU budget. Screen IDs use an unambiguous alphabet and are stored hashed only as the password and device token; the human password is shown once on the TV and kept on the device.
 
-Content updates: every edit republishes `screens/<id>/manifest.json`. The player compares `revision` and re-renders when it changes. With `R2_PUBLIC_BASE_URL` set, TVs fetch that file and the images directly from R2. Heartbeats hit the Worker about every 45 seconds so the panel can show online / offline (`last_seen` within 150 seconds).
+Content updates: every edit republishes `screens/<id>/manifest.json` and notifies that screen’s Durable Object (`ScreenHub`, SQLite-backed, WebSocket Hibernation). The player refetches the manifest from R2. Idle cost per TV is about 96 Worker requests a day for the 15-minute fallback, not ~17,000 for a 5-second poll. A menu save is one panel request plus one DO notify; image bytes stay on R2. Online/offline follows the player WebSocket (`connected`) and a 16-minute last-seen window. Five wrong screen passwords lock that ID and that IP for 15 minutes.
 
 ### Free Cloudflare deploy
 
 Workers Free (checked against Cloudflare’s pricing docs): 100,000 requests/day, 10 ms CPU per request, static assets unmetered. D1: 5 million row reads/day, 100,000 writes/day, 5 GB. R2: 10 GB, 1 million Class A and 10 million Class B operations/month, egress free. The site is `https://vitrin.<account>.workers.dev`.
 
-A TV that polls the Worker every 5 seconds uses on the order of 17,000 requests/day, so only a handful of always-on screens fit in the free request quota. Publish the manifest and images on the public R2 URL and the playback GETs stay off the Worker. Heartbeats are about 2,000 Worker requests and about 1,400 D1 writes per TV per day. R2 Class B at a 5 second poll is about 500,000 reads per TV per month, so the free 10 million covers on the order of 15–20 always-on screens before the small Class B overage ($0.36 per extra million). That is the free start; a busy rollout moves to Workers Paid ($5/month includes 10 million requests) or a VPS.
+With the WebSocket push and R2 manifest, 20 idle TVs are on the order of 2,000 Worker requests a day (15-minute fallback), inside the 100,000/day free quota. Each content change adds one notify and one R2 read per TV that is connected. R2 Class B is then driven by edits and the slow fallback, not by a 5-second loop. Durable Objects on the Workers free plan use the Hibernation API so an idle socket is not a request per second. A busy rollout can still move to Workers Paid or a VPS.
 
 1. Create a free Cloudflare account.
 2. `npm ci && npm run build`
@@ -192,7 +192,16 @@ node scripts/sync-player.mjs
 cd android && chmod +x ./gradlew && ./gradlew assembleDebug
 ```
 
-The debug APK is signed with the Android debug key and installs with `adb install -r app/build/outputs/apk/debug/app-debug.apk`. GitHub Actions workflow `Android APK` uploads that artifact. Replace the debug keystore before any store listing.
+Team installs use one release key so a later APK updates the app in place. Create the keystore once and store it only in GitHub Actions secrets (`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`). Do not commit the `.jks` file.
+
+```bash
+keytool -genkeypair -v -keystore vitrin-release.jks -alias vitrin -keyalg RSA -keysize 2048 -validity 10000
+base64 -w0 vitrin-release.jks
+```
+
+The `Android APK` workflow signs `app-release.apk` with that key. The short download address is `https://vitrin.cberkuzun.workers.dev/apk` (Downloader follows it to the latest `vitrin.apk`). The TV app reads `/api/app/version` and offers to install when `versionCode` is newer. The first release-signed install does not replace an older debug-signed APK; uninstall the debug build once.
+
+Store listing on Google Play or Samsung Seller Office is not in use. Sideload is the path for now.
 
 #### Samsung Tizen
 
@@ -230,9 +239,7 @@ tizen install -n Vitrin.wgt -t <DeviceName>
 
 The repo script zips `config.xml`, `index.html`, `icon.png`, and the player scripts into an unsigned `.wgt`. CI uploads that unsigned archive as `vitrin-tizen-wgt`. A TV rejects it until Tizen Studio signs it. Developer certificates typically expire after about a year; the app then fails to launch until you re-sign. That looks like a dead screen, not a sleep timer.
 
-**Samsung Seller Office**
-
-A public store listing needs a Samsung partner account, a store signing certificate (separate from the sideload certificate), privacy policy, screenshots, and an age rating. Reviewers look at privileges. `power` and productinfo may need a short justification: the app is a menu board and must suppress the screensaver. Signage fleets more often sideload, or use Samsung’s B2B tools (LYNK REACH / MagicINFO / Knox), than the consumer store. Hosted-web-app submissions that are only a browser pointed at a URL are a poor fit; this package ships the player and calls TV power APIs.
+Samsung Seller Office and Google Play are left for later. The team installs the Tizen package with `scripts/tizen-sign-install.sh` and the Android package from `/apk`. See `docs/samsung-kurulum.md` and `docs/stick-kurulum.md`.
 
 ### Security
 

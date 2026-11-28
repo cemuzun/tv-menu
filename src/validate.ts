@@ -62,6 +62,14 @@ export function intervalOf(value: unknown): number {
   return n
 }
 
+export function screenIntervalOf(value: unknown): number {
+  const n = typeof value === 'number' ? value : Number(value)
+  if (!Number.isInteger(n) || n < 3 || n > 300) {
+    throw new HttpError(400, 'slideshow interval must be 3–300 seconds', 'BAD_INTERVAL')
+  }
+  return n
+}
+
 export function priceToCents(value: unknown): number {
   if (typeof value === 'number' && Number.isFinite(value)) {
     if (value < 0 || value > 1_000_000) throw new HttpError(400, 'Invalid price', 'BAD_PRICE')

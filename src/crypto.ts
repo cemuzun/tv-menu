@@ -83,17 +83,23 @@ export function randomToken(bytes = 32): string {
   return bytesToB64Url(crypto.getRandomValues(new Uint8Array(bytes)))
 }
 
-export function randomCode(): string {
-  const bytes = crypto.getRandomValues(new Uint8Array(8))
-  let raw = ''
-  for (let i = 0; i < 8; i += 1) raw += CODE_ALPHABET[(bytes[i] ?? 0) % CODE_ALPHABET.length]
-  return `${raw.slice(0, 4)}-${raw.slice(4)}`
+export function randomDigits(length = 4): string {
+  let out = ''
+  while (out.length < length) {
+    const bytes = crypto.getRandomValues(new Uint8Array(16))
+    for (const byte of bytes) {
+      if (byte >= 250) continue
+      out += String(byte % 10)
+      if (out.length === length) return out
+    }
+  }
+  return out
 }
 
 export function normalizeCode(input: string): string {
-  const raw = input.toUpperCase().replace(/[^A-Z2-9]/g, '')
-  if (raw.length !== 8) return ''
-  return `${raw.slice(0, 4)}-${raw.slice(4)}`
+  const raw = input.replace(/\D/g, '')
+  if (raw.length !== 4) return ''
+  return raw
 }
 
 async function hmacText(secret: string, value: string): Promise<string> {
@@ -120,7 +126,7 @@ export async function verifyJwt(token: string, secret: string): Promise<AuthToke
   try {
     const json = JSON.parse(new TextDecoder().decode(b64UrlToBytes(body))) as AuthToken
     if (!json || typeof json.exp !== 'number' || json.exp * 1000 < Date.now() - 60_000) return null
-    if (json.typ === 'user') return json satisfies UserToken
+    if (json.typ === 'user') return { ...json, branchId: json.branchId ?? null } satisfies UserToken
     if (json.typ === 'screen') return json satisfies ScreenToken
     return null
   } catch {

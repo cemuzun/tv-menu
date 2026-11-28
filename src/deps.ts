@@ -8,6 +8,8 @@ export type Deps = {
   media: MediaStore
   config: Config
   serveAsset?: (request: Request) => Promise<Response | null>
+  notify?: (publicId: string) => Promise<void>
+  live?: (request: Request) => Promise<Response>
 }
 
 export type AppVars = {

@@ -1,5 +1,5 @@
 import type { Context, Hono } from 'hono'
-import { hashPassword, normalizeCode, randomCode, randomToken, sha256Hex } from '../crypto.js'
+import { hashPassword, normalizeCode, randomDigits, randomToken, sha256Hex } from '../crypto.js'
 import { editUrl, manifestUrl, originOf, type AppVars, type Deps } from '../deps.js'
 import { HttpError } from '../http.js'
 import { publishRemoved, publishScreenById } from '../publish.js'
@@ -20,8 +20,8 @@ async function screenFromDevice(c: Context, deps: Deps): Promise<ScreenRow> {
 }
 
 async function uniquePublicId(deps: Deps): Promise<string> {
-  for (let attempt = 0; attempt < 8; attempt += 1) {
-    const code = randomCode()
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    const code = randomDigits(4)
     const existing = await deps.db.get<{ id: string }>('SELECT id FROM screens WHERE public_id = ?', [code])
     if (!existing) return code
   }
@@ -33,7 +33,7 @@ export function registerPlayer(app: Hono<{ Variables: AppVars }>, deps: Deps, li
     limit(c, 'bootstrap', 30, 60 * 60 * 1000)
     const now = new Date().toISOString()
     const publicId = await uniquePublicId(deps)
-    const password = randomCode()
+    const password = randomDigits(4)
     const deviceToken = randomToken()
     const screenId = crypto.randomUUID()
     const menuId = crypto.randomUUID()

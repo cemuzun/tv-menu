@@ -15,7 +15,9 @@ export interface D1Like {
 export function openD1(database: D1Like): Db {
   return {
     exec: async (sql) => {
-      await database.exec(sql)
+      const compact = sql.replace(/\s+/g, ' ').trim().replace(/;+\s*$/, '')
+      if (!compact) return
+      await database.prepare(compact).run()
     },
     all: async <T>(sql: string, params: SqlParam[] = []) => {
       const statement = params.length > 0 ? database.prepare(sql).bind(...params) : database.prepare(sql)

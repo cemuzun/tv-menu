@@ -120,7 +120,16 @@ button, input, a { cursor: auto; }
 }
 .foot .qr { width: 108px; padding: 8px; border-radius: 12px; }
 
+.setup .screen-name {
+  margin: 0 0 8px;
+  font-family: "Segoe UI", sans-serif;
+  font-size: 18px;
+  letter-spacing: 0.04em;
+  opacity: 0.78;
+}
 .slides { position: relative; min-height: 100vh; background: #000; }
+.slides .live-qr { position: fixed; right: 16px; bottom: 16px; width: 112px; padding: 8px; z-index: 2; }
+body[data-mode="images"] #awake-chip { opacity: 0.62; font-size: 11px; padding: 4px 8px; }
 .slides img {
   position: absolute;
   inset: 0;

@@ -39,8 +39,9 @@ export type Account = {
   id: string
   email: string
   name: string
-  role: 'SUPER_ADMIN' | 'OWNER'
+  role: 'SUPER_ADMIN' | 'OWNER' | 'BRANCH_MANAGER'
   businessId: string | null
+  branchId?: string | null
   businessName?: string | null
   businessActive?: boolean | null
 }
@@ -54,7 +55,9 @@ export type Screen = {
   businessActive?: boolean | null
   menuId: string | null
   menuName: string | null
+  branchId: string | null
   orientation: 'landscape' | 'portrait'
+  slideshowIntervalSec: number
   lastSeenAt: string | null
   online: boolean
 }
@@ -90,8 +93,18 @@ export type MenuImage = {
   sortOrder: number
 }
 
+export type Branch = {
+  id: string
+  businessId: string
+  name: string
+  address: string
+  screenCount: number
+  onlineCount: number
+  offlineCount: number
+}
+
 export type Me =
-  | (Account & { role: 'SUPER_ADMIN' | 'OWNER' })
+  | (Account & { role: 'SUPER_ADMIN' | 'OWNER' | 'BRANCH_MANAGER' })
   | { role: 'SCREEN'; screen: Screen }
 
 export function centsToInput(cents: number): string {

@@ -45,6 +45,8 @@ export async function publishScreenRow(deps: Deps, screen: ScreenRow, origin: st
     suspended ? 'suspended' : 'active',
     screen.orientation,
     screen.name,
+    String(screen.slideshow_interval_sec || 10),
+    screen.branch_id ?? '',
   ].join('|')
   const manifest: Manifest = {
     revision,
@@ -59,6 +61,7 @@ export async function publishScreenRow(deps: Deps, screen: ScreenRow, origin: st
       name: screen.name,
       orientation: screen.orientation,
       showQr: menu ? menu.show_qr === 1 : true,
+      slideshowIntervalSec: screen.slideshow_interval_sec || 10,
     },
     menu:
       menu && !suspended
@@ -66,7 +69,7 @@ export async function publishScreenRow(deps: Deps, screen: ScreenRow, origin: st
             id: menu.id,
             name: menu.name,
             mode: menu.mode,
-            slideshowIntervalSec: menu.slideshow_interval_sec,
+            slideshowIntervalSec: screen.slideshow_interval_sec || menu.slideshow_interval_sec,
             title: menu.title,
             currency: menu.currency,
             accentColor: menu.accent_color,
@@ -90,6 +93,7 @@ export async function publishScreenRow(deps: Deps, screen: ScreenRow, origin: st
         : null,
   }
   await writeManifest(deps, screen.public_id, manifest)
+  await notify(deps, screen.public_id)
 }
 
 export async function publishRemoved(deps: Deps, publicId: string, origin: string): Promise<void> {
@@ -105,6 +109,17 @@ export async function publishRemoved(deps: Deps, publicId: string, origin: strin
     menu: null,
   }
   await writeManifest(deps, publicId, manifest)
+  await notify(deps, publicId)
+}
+
+async function notify(deps: Deps, publicId: string): Promise<void> {
+  if (!deps.notify) return
+  try {
+    await deps.notify(publicId)
+  } catch (error) {
+    const message = error instanceof Error ? error.message : 'notify failed'
+    console.log(JSON.stringify({ level: 'warn', msg: message }))
+  }
 }
 
 export async function publishMenuScreens(deps: Deps, menuId: string, origin: string): Promise<void> {

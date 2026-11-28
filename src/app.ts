@@ -2,9 +2,12 @@ import type { Context, Hono } from 'hono'
 import { Hono as HonoApp } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { getCookie } from 'hono/cookie'
-import { verifyJwt } from './crypto.js'
+import { normalizeCode, verifyJwt } from './crypto.js'
 import type { AppVars, Deps } from './deps.js'
 import { HttpError } from './http.js'
+import { migrate } from './migrate.js'
+import { ANDROID_RELEASE } from './release.js'
+import { registerBranches } from './routes/branches.js'
 import { registerBusinesses } from './routes/businesses.js'
 import { registerMenus } from './routes/menus.js'
 import { registerPlayer } from './routes/player.js'
@@ -47,7 +50,11 @@ export function createApp(deps: Deps): Hono<{ Variables: AppVars }> {
   app.use('*', async (c, next) => {
     if (!ready) {
       ready = (async () => {
-        for (const statement of statements(SCHEMA_SQL)) await deps.db.exec(statement)
+        for (const statement of statements(SCHEMA_SQL)) {
+          const sql = statement.endsWith(';') ? statement : `${statement};`
+          await deps.db.exec(sql)
+        }
+        await migrate(deps.db)
         await seed(deps)
       })().catch((error: unknown) => {
         ready = null
@@ -55,6 +62,10 @@ export function createApp(deps: Deps): Hono<{ Variables: AppVars }> {
       })
     }
     await ready
+    if (c.req.header('upgrade')?.toLowerCase() === 'websocket') {
+      await next()
+      return
+    }
     const header = c.req.header('authorization') ?? ''
     let jwt: string | null = null
     if (header.startsWith('Bearer ')) jwt = header.slice('Bearer '.length).trim()
@@ -71,7 +82,29 @@ export function createApp(deps: Deps): Hono<{ Variables: AppVars }> {
   app.options('*', (c) => c.body(null, 204))
   app.get('/api/health', (c) => c.json({ ok: true, service: 'vitrin' }))
 
+  app.get('/apk', (c) => c.redirect(ANDROID_RELEASE.apkDownloadUrl, 302))
+
+  app.get('/api/app/version', (c) => {
+    const origin = new URL(c.req.url).origin
+    return c.json({
+      versionCode: ANDROID_RELEASE.versionCode,
+      versionName: ANDROID_RELEASE.versionName,
+      apkUrl: `${origin}/apk`,
+    })
+  })
+
+  app.get('/api/live/:publicId', async (c) => {
+    const publicId = normalizeCode(c.req.param('publicId'))
+    if (!publicId) throw new HttpError(400, 'publicId is required', 'BAD_FIELD')
+    if (!deps.live) throw new HttpError(404, 'Live updates are not configured', 'NOT_FOUND')
+    if (c.req.header('upgrade')?.toLowerCase() !== 'websocket') {
+      throw new HttpError(426, 'Expected a WebSocket', 'UPGRADE')
+    }
+    return deps.live(c.req.raw)
+  })
+
   registerSession(app, deps, limit)
+  registerBranches(app, deps)
   registerPlayer(app, deps, limit)
   registerScreens(app, deps)
   registerMenus(app, deps)

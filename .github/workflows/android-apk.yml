@@ -1,5 +1,8 @@
 name: Android APK
 
+permissions:
+  contents: write
+
 on:
   workflow_dispatch:
   push:
@@ -31,10 +34,31 @@ jobs:
           test -n "$SM"
           yes | "$SM" --sdk_root="$SDK" --licenses >/dev/null || true
           "$SM" --sdk_root="$SDK" "platforms;android-35" "build-tools;35.0.0" "platform-tools"
-      - name: Build sideloadable debug APK
-        working-directory: android
-        run: chmod +x ./gradlew && ./gradlew assembleDebug --stacktrace
-      - uses: actions/upload-artifact@v4
-        with:
-          name: vitrin-android-tv
-          path: android/app/build/outputs/apk/debug/*.apk
+      - name: Sign and publish the release APK when the keystore secrets exist
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ] || [ -z "$ANDROID_KEYSTORE_PASSWORD" ] || [ -z "$ANDROID_KEY_ALIAS" ] || [ -z "$ANDROID_KEY_PASSWORD" ]; then
+            echo "Skipping the signed APK. Add ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD."
+            echo "keytool -genkeypair -v -keystore vitrin-release.jks -alias vitrin -keyalg RSA -keysize 2048 -validity 10000"
+            echo "Then store base64 -w0 vitrin-release.jks as ANDROID_KEYSTORE_BASE64. Do not commit the keystore."
+            exit 0
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/vitrin-release.jks"
+          export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/vitrin-release.jks"
+          cd android
+          chmod +x ./gradlew
+          ./gradlew assembleRelease --stacktrace
+          test -f app/build/outputs/apk/release/app-release.apk
+          cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/vitrin.apk"
+          cd "$GITHUB_WORKSPACE"
+          if gh release view v1.1.0 >/dev/null 2>&1; then
+            gh release upload v1.1.0 vitrin.apk --clobber
+          else
+            gh release create v1.1.0 vitrin.apk --title "Vitrin 1.1.0" --notes "Release-signed sideload build. https://vitrin.cberkuzun.workers.dev/apk"
+          fi
