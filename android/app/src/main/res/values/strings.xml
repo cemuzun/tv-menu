@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Vitrin</string>
+    <string name="notif_title">Vitrin menüsü açık</string>
+    <string name="notif_text">Ekran uyanık tutuluyor.</string>
+    <string name="channel_name">Ekran uyanık</string>
+</resources>

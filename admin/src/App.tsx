@@ -1,0 +1,118 @@
+import { useEffect, useState } from 'react'
+import { api, getToken, setToken, type Me } from './api'
+import { useI18n } from './i18n'
+import { Businesses } from './pages/Businesses'
+import { Dashboard } from './pages/Dashboard'
+import { Gate, TvPage } from './pages/Gate'
+import { MenuEditor } from './pages/MenuEditor'
+import { usePath } from './ui'
+
+export function App() {
+  const { lang, setLang, t } = useI18n()
+  const { path, go } = usePath()
+  const [me, setMe] = useState<Me | null | undefined>(undefined)
+
+  async function refresh(): Promise<void> {
+    if (!getToken()) {
+      setMe(null)
+      return
+    }
+    try {
+      const body = await api<{ user: Me | null }>('/api/auth/me')
+      setMe(body.user)
+    } catch {
+      setToken(null)
+      setMe(null)
+    }
+  }
+
+  useEffect(() => {
+    void refresh()
+  }, [path])
+
+  useEffect(() => {
+    if (!me) return
+    if (me.role === 'SCREEN' && (path === '/' || path.startsWith('/app'))) go('/edit')
+    if (me.role !== 'SCREEN' && (path === '/' || path === '/signup')) go('/app')
+  }, [me, path])
+
+  async function logout(): Promise<void> {
+    await api('/api/auth/logout', { method: 'POST' }).catch(() => undefined)
+    setToken(null)
+    setMe(null)
+    go('/')
+  }
+
+  const langSwitch = (
+    <div className="lang">
+      <button type="button" aria-pressed={lang === 'tr'} onClick={() => setLang('tr')}>
+        TR
+      </button>
+      <button type="button" aria-pressed={lang === 'en'} onClick={() => setLang('en')}>
+        EN
+      </button>
+    </div>
+  )
+
+  const tv = /^\/tv\/([^/]+)$/.exec(path)
+  const menuPath = /^\/app\/menus\/([^/]+)$/.exec(path)
+  const account = me && me.role !== 'SCREEN' ? me : null
+  const screenSession = me && me.role === 'SCREEN' ? me : null
+
+  let body = <p className="muted">{t('loading')}</p>
+  if (me !== undefined) {
+    if (tv) body = <TvPage publicId={decodeURIComponent(tv[1] ?? '')} me={account} t={t} go={go} onAuth={() => void refresh()} />
+    else if (path === '/app/businesses' && account?.role === 'SUPER_ADMIN') body = <Businesses t={t} />
+    else if (menuPath && account) body = <MenuEditor menuId={decodeURIComponent(menuPath[1] ?? '')} t={t} go={go} backTo="/app" />
+    else if (path === '/edit' && screenSession?.screen.menuId) {
+      body = (
+        <MenuEditor
+          menuId={screenSession.screen.menuId}
+          t={t}
+          go={go}
+          backTo="/"
+          screen={screenSession.screen}
+        />
+      )
+    } else if (path === '/app' && account) body = <Dashboard me={account} t={t} lang={lang} go={go} />
+    else body = <Gate t={t} go={go} onAuth={() => void refresh()} initial={path === '/signup' ? 'signup' : 'screen'} />
+  }
+
+  const showBar = path.startsWith('/app') || path === '/edit'
+  return (
+    <>
+      {showBar && account ? (
+        <header className="topbar">
+          <a className="brand" href="/app" onClick={(event) => { event.preventDefault(); go('/app') }}>
+            {t('brand')}
+          </a>
+          <nav>
+            <a className={path === '/app' ? 'active' : ''} href="/app" onClick={(event) => { event.preventDefault(); go('/app') }}>
+              {t('dashboard')}
+            </a>
+            {account.role === 'SUPER_ADMIN' ? (
+              <a href="/app/businesses" onClick={(event) => { event.preventDefault(); go('/app/businesses') }}>
+                {t('businesses')}
+              </a>
+            ) : null}
+          </nav>
+          {langSwitch}
+          <button type="button" className="secondary" onClick={() => void logout()}>
+            {t('logout')}
+          </button>
+        </header>
+      ) : null}
+      {showBar && screenSession ? (
+        <header className="topbar">
+          <span className="brand">{t('brand')}</span>
+          {langSwitch}
+          <button type="button" className="secondary" onClick={() => void logout()}>
+            {t('logout')}
+          </button>
+        </header>
+      ) : null}
+      {!showBar ? <div style={{ position: 'absolute', top: 12, right: 12 }}>{langSwitch}</div> : null}
+      {body}
+    </>
+  )
+}

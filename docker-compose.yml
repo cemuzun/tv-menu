@@ -1,0 +1,23 @@
+services:
+  vitrin:
+    build: .
+    ports:
+      - "8080:8080"
+    environment:
+      NODE_ENV: production
+      PORT: "8080"
+      DATA_DIR: /data
+      JWT_SECRET: dev-only-change-me-please-32chars
+      SUPER_ADMIN_EMAIL: cem@vitrin.local
+      SUPER_ADMIN_PASSWORD: VitrinAdmin1
+      SUPER_ADMIN_NAME: Cem
+      SEED_DEMO: "true"
+      COOKIE_SECURE: "false"
+      POLL_INTERVAL_MS: "5000"
+      HEARTBEAT_MS: "45000"
+    volumes:
+      - vitrin-data:/data
+    restart: unless-stopped
+
+volumes:
+  vitrin-data:

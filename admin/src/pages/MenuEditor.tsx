@@ -1,0 +1,383 @@
+import { useEffect, useState, type FormEvent } from 'react'
+import { api, centsToInput, type Menu, type MenuImage, type MenuItem, type Screen } from '../api'
+import { Banner, explain } from '../ui'
+
+type Detail = { menu: Menu; images: MenuImage[]; items: MenuItem[]; screenCount: number }
+
+export function MenuEditor({
+  menuId,
+  t,
+  go,
+  backTo,
+  screen,
+}: {
+  menuId: string
+  t: (key: string) => string
+  go: (to: string) => void
+  backTo: string
+  screen?: Screen
+}) {
+  const [detail, setDetail] = useState<Detail | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [drafts, setDrafts] = useState<Record<string, { category: string; name: string; description: string; price: string; available: boolean }>>({})
+
+  async function load(): Promise<void> {
+    const body = await api<Detail>(`/api/menus/${menuId}`)
+    setDetail(body)
+    const next: typeof drafts = {}
+    for (const item of body.items) {
+      next[item.id] = {
+        category: item.category,
+        name: item.name,
+        description: item.description,
+        price: centsToInput(item.priceCents),
+        available: item.available,
+      }
+    }
+    setDrafts(next)
+  }
+
+  useEffect(() => {
+    void load().catch((caught: unknown) => setError(explain(t, caught)))
+  }, [menuId])
+
+  async function saveMenu(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault()
+    if (!detail) return
+    const form = new FormData(event.currentTarget)
+    setError(null)
+    try {
+      await api(`/api/menus/${menuId}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: String(form.get('name') || ''),
+          title: String(form.get('title') || ''),
+          mode: String(form.get('mode') || detail.menu.mode),
+          slideshowIntervalSec: Number(form.get('slideshowIntervalSec') || detail.menu.slideshowIntervalSec),
+          currency: String(form.get('currency') || detail.menu.currency),
+          showQr: form.get('showQr') === 'on',
+          accentColor: String(form.get('accentColor') || detail.menu.accentColor),
+          backgroundColor: String(form.get('backgroundColor') || detail.menu.backgroundColor),
+          textColor: String(form.get('textColor') || detail.menu.textColor),
+        }),
+      })
+      if (screen) {
+        await api(`/api/screens/${screen.id}`, {
+          method: 'PATCH',
+          body: JSON.stringify({
+            name: String(form.get('screenName') || screen.name),
+            orientation: String(form.get('orientation') || screen.orientation),
+          }),
+        })
+      }
+      await load()
+    } catch (caught) {
+      setError(explain(t, caught))
+    }
+  }
+
+  async function addItem(event: FormEvent<HTMLFormElement>): Promise<void> {
+    event.preventDefault()
+    const formEl = event.currentTarget
+    const form = new FormData(formEl)
+    setError(null)
+    try {
+      await api(`/api/menus/${menuId}/items`, {
+        method: 'POST',
+        body: JSON.stringify({
+          category: String(form.get('category') || ''),
+          name: String(form.get('name') || ''),
+          description: String(form.get('description') || ''),
+          price: String(form.get('price') || '0'),
+          available: true,
+        }),
+      })
+      formEl.reset()
+      await load()
+    } catch (caught) {
+      setError(explain(t, caught))
+    }
+  }
+
+  async function saveItem(id: string): Promise<void> {
+    const draft = drafts[id]
+    if (!draft) return
+    setError(null)
+    try {
+      await api(`/api/menus/${menuId}/items/${id}`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          category: draft.category,
+          name: draft.name,
+          description: draft.description,
+          price: draft.price,
+          available: draft.available,
+        }),
+      })
+      await load()
+    } catch (caught) {
+      setError(explain(t, caught))
+    }
+  }
+
+  async function removeItem(id: string): Promise<void> {
+    await api(`/api/menus/${menuId}/items/${id}`, { method: 'DELETE' })
+    await load()
+  }
+
+  async function order(kind: 'items' | 'images', ids: string[]): Promise<void> {
+    await api(`/api/menus/${menuId}/${kind}/order`, { method: 'POST', body: JSON.stringify({ ids }) })
+    await load()
+  }
+
+  function move(kind: 'items' | 'images', ids: string[], index: number, direction: -1 | 1): void {
+    const next = ids.slice()
+    const target = index + direction
+    const current = next[index]
+    const swap = next[target]
+    if (current === undefined || swap === undefined) return
+    next[index] = swap
+    next[target] = current
+    void order(kind, next)
+  }
+
+  async function upload(file: File, imageId?: string): Promise<void> {
+    const form = new FormData()
+    form.set('file', file)
+    const path = imageId ? `/api/menus/${menuId}/images/${imageId}/replace` : `/api/menus/${menuId}/images`
+    setError(null)
+    try {
+      await api(path, { method: 'POST', body: form })
+      await load()
+    } catch (caught) {
+      setError(explain(t, caught))
+    }
+  }
+
+  if (!detail) {
+    return (
+      <main className="wrap">
+        <Banner message={error} />
+        <p>{t('loading')}</p>
+      </main>
+    )
+  }
+
+  const { menu, items, images, screenCount } = detail
+  return (
+    <main className="wrap">
+      <div className="row">
+        <button type="button" className="secondary" onClick={() => go(backTo)}>
+          {t('back')}
+        </button>
+        <h1>{menu.name}</h1>
+      </div>
+      <Banner message={error} />
+      {screenCount > 1 ? <p className="banner">{t('sharedMenu')}</p> : null}
+      <form className="card grid" key={menu.updatedAt} onSubmit={(event) => void saveMenu(event)}>
+        {screen ? (
+          <div className="grid two">
+            <label>
+              {t('screenName')}
+              <input name="screenName" defaultValue={screen.name} />
+            </label>
+            <label>
+              {t('orientation')}
+              <select name="orientation" defaultValue={screen.orientation}>
+                <option value="landscape">{t('landscape')}</option>
+                <option value="portrait">{t('portrait')}</option>
+              </select>
+            </label>
+          </div>
+        ) : null}
+        <div className="grid two">
+          <label>
+            {t('menuName')}
+            <input name="name" defaultValue={menu.name} required />
+          </label>
+          <label>
+            {t('title')}
+            <input name="title" defaultValue={menu.title} />
+          </label>
+        </div>
+        <div className="grid two">
+          <label>
+            {t('modeImages')} / {t('modeTemplate')}
+            <select name="mode" defaultValue={menu.mode}>
+              <option value="TEMPLATE">{t('modeTemplate')}</option>
+              <option value="IMAGES">{t('modeImages')}</option>
+            </select>
+          </label>
+          <label>
+            {t('slideshow')}
+            <input name="slideshowIntervalSec" type="number" min={3} max={600} defaultValue={menu.slideshowIntervalSec} />
+          </label>
+        </div>
+        <div className="grid two">
+          <label>
+            {t('currency')}
+            <input name="currency" defaultValue={menu.currency} />
+          </label>
+          <label className="check">
+            <input name="showQr" type="checkbox" defaultChecked={menu.showQr} />
+            {t('showQr')}
+          </label>
+        </div>
+        <div className="grid two">
+          <label>
+            Accent
+            <input name="accentColor" type="color" defaultValue={menu.accentColor} />
+          </label>
+          <label>
+            Background
+            <input name="backgroundColor" type="color" defaultValue={menu.backgroundColor} />
+          </label>
+        </div>
+        <label>
+          Text
+          <input name="textColor" type="color" defaultValue={menu.textColor} />
+        </label>
+        <button type="submit">{t('save')}</button>
+      </form>
+
+      {menu.mode === 'TEMPLATE' ? (
+        <section className="card grid">
+          <h2>{t('modeTemplate')}</h2>
+          <p className="muted">{t('itemsHelp')}</p>
+          <form className="grid" onSubmit={(event) => void addItem(event)}>
+            <div className="grid two">
+              <label>
+                {t('category')}
+                <input name="category" />
+              </label>
+              <label>
+                {t('itemName')}
+                <input name="name" data-testid="item-name" required />
+              </label>
+            </div>
+            <div className="grid two">
+              <label>
+                {t('description')}
+                <input name="description" />
+              </label>
+              <label>
+                {t('price')}
+                <input name="price" data-testid="item-price" required placeholder="95,00" />
+              </label>
+            </div>
+            <button type="submit" data-testid="add-item">
+              {t('addItem')}
+            </button>
+          </form>
+          {items.map((item, index) => {
+            const draft = drafts[item.id]
+            if (!draft) return null
+            return (
+              <div className="item-row" key={item.id}>
+                <div className="grid two">
+                  <input
+                    aria-label={t('category')}
+                    value={draft.category}
+                    onChange={(event) => setDrafts({ ...drafts, [item.id]: { ...draft, category: event.target.value } })}
+                  />
+                  <input
+                    aria-label={t('itemName')}
+                    value={draft.name}
+                    onChange={(event) => setDrafts({ ...drafts, [item.id]: { ...draft, name: event.target.value } })}
+                  />
+                </div>
+                <div className="grid two">
+                  <input
+                    aria-label={t('description')}
+                    value={draft.description}
+                    onChange={(event) => setDrafts({ ...drafts, [item.id]: { ...draft, description: event.target.value } })}
+                  />
+                  <input
+                    aria-label={t('price')}
+                    value={draft.price}
+                    onChange={(event) => setDrafts({ ...drafts, [item.id]: { ...draft, price: event.target.value } })}
+                  />
+                </div>
+                <div className="row">
+                  <label className="check">
+                    <input
+                      type="checkbox"
+                      checked={draft.available}
+                      onChange={(event) => setDrafts({ ...drafts, [item.id]: { ...draft, available: event.target.checked } })}
+                    />
+                    {t('available')}
+                  </label>
+                  <button type="button" onClick={() => void saveItem(item.id)}>
+                    {t('save')}
+                  </button>
+                  <button type="button" className="secondary" onClick={() => move('items', items.map((row) => row.id), index, -1)}>
+                    {t('up')}
+                  </button>
+                  <button type="button" className="secondary" onClick={() => move('items', items.map((row) => row.id), index, 1)}>
+                    {t('down')}
+                  </button>
+                  <button type="button" className="danger" onClick={() => void removeItem(item.id)}>
+                    {t('delete')}
+                  </button>
+                </div>
+              </div>
+            )
+          })}
+        </section>
+      ) : (
+        <section className="card grid">
+          <h2>{t('modeImages')}</h2>
+          <p className="muted">{t('imagesHelp')}</p>
+          <label className="btn">
+            {t('upload')}
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              hidden
+              onChange={(event) => {
+                const file = event.target.files?.[0]
+                if (file) void upload(file)
+                event.target.value = ''
+              }}
+            />
+          </label>
+          <div className="thumbs">
+            {images.map((image, index) => (
+              <div className="thumb" key={image.id}>
+                <img src={image.url} alt="" />
+                <div className="row">
+                  <button type="button" className="secondary" onClick={() => move('images', images.map((row) => row.id), index, -1)}>
+                    {t('up')}
+                  </button>
+                  <button type="button" className="secondary" onClick={() => move('images', images.map((row) => row.id), index, 1)}>
+                    {t('down')}
+                  </button>
+                  <label className="btn secondary">
+                    {t('replace')}
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp,image/gif"
+                      hidden
+                      onChange={(event) => {
+                        const file = event.target.files?.[0]
+                        if (file) void upload(file, image.id)
+                        event.target.value = ''
+                      }}
+                    />
+                  </label>
+                  <button
+                    type="button"
+                    className="danger"
+                    onClick={() => void api(`/api/menus/${menuId}/images/${image.id}`, { method: 'DELETE' }).then(() => load())}
+                  >
+                    {t('delete')}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </section>
+      )}
+    </main>
+  )
+}
