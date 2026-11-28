@@ -51,10 +51,12 @@ if [[ ! -f "$DIST" ]]; then
 fi
 
 WORK="$(mktemp -d)"
-PROFILE_DIR="${HOME}/.tizen-studio-data/profile"
+export WORK
+# Tizen CLI 6.1 writes the profile here, not under ~/.tizen-studio-data.
+PROFILE_FILE="${HOME}/tizen-studio-data/profile/profiles.xml"
 cleanup() {
   rm -rf "$WORK"
-  rm -f "$PROFILE_DIR/profiles.xml"
+  rm -f "$PROFILE_FILE" "${HOME}/.tizen-studio-data/profile/profiles.xml"
 }
 trap cleanup EXIT
 
@@ -76,12 +78,27 @@ printf '' | gnome-keyring-daemon --unlock --components=secrets
 echo "Throwaway keyring is running."
 
 printf '%s' "$TIZEN_AUTHOR_P12_BASE64" | base64 -d > "$WORK/author.p12"
-mkdir -p "$PROFILE_DIR"
-cat > "$PROFILE_DIR/profiles.xml" << 'EOF'
-<?xml version="1.0" encoding="UTF-8" standalone="no"?>
-<profiles active="" version="3.1">
-</profiles>
-EOF
+# Confirm the PKCS#12 files open before the CLI stores the passwords. A wrong
+# GitHub secret and a keyring lookup failure both surface later as "Invaild password".
+if ! openssl pkcs12 -in "$WORK/author.p12" -noout -passin env:TIZEN_AUTHOR_PASSWORD >/dev/null 2>"$WORK/openssl-author.err"; then
+  echo "TIZEN_AUTHOR_PASSWORD does not open the author certificate." >&2
+  python3 - << 'PY'
+import os
+from pathlib import Path
+password = os.environ.get("TIZEN_AUTHOR_PASSWORD", "")
+text = Path(os.environ["WORK"], "openssl-author.err").read_text(errors="replace")
+if password:
+    text = text.replace(password, "[redacted]")
+print(text.strip())
+PY
+  exit 1
+fi
+if ! openssl pkcs12 -in "$DIST" -noout -passin pass:tizenpkcs12passfordsigner >/dev/null 2>"$WORK/openssl-dist.err"; then
+  echo "The SDK public distributor certificate did not open with the published SDK password." >&2
+  cat "$WORK/openssl-dist.err" >&2
+  exit 1
+fi
+echo "Author and distributor certificates open."
 
 show_cli_log() {
   python3 - << 'PY'
@@ -115,6 +132,57 @@ if ! tizen security-profiles add \
   show_cli_log >&2
   exit 1
 fi
+# The CLI stores password *paths* and reads them back with secret-tool. On a
+# headless runner that lookup returns nothing and `tizen package` reports
+# "Invaild password". Write the passwords into the profile the CLI just saved.
+python3 - << 'PY'
+import os
+import re
+from pathlib import Path
+
+path = Path.home() / "tizen-studio-data/profile/profiles.xml"
+if not path.is_file():
+    dotted = Path.home() / ".tizen-studio-data/profile/profiles.xml"
+    path = dotted if dotted.is_file() else path
+if not path.is_file():
+    raise SystemExit("security-profiles add did not write profiles.xml")
+author = os.environ["TIZEN_AUTHOR_PASSWORD"]
+distributor = "tizenpkcs12passfordsigner"
+text = path.read_text()
+text = re.sub(r'(<profiles\b[^>]*\bactive=")[^"]*"', r'\1vitrin-store"', text, count=1)
+
+def replace_item(tag: str) -> str:
+    found = re.search(r'password="([^"]*)"', tag)
+    if not found:
+        return tag
+    value = found.group(1)
+    if not (value.endswith(".pwd") or value.startswith("/") or "keystore" in value):
+        return tag
+    which = re.search(r'distributor="(\d+)"', tag)
+    secret = author if which and which.group(1) == "0" else distributor
+    return tag[: found.start(1)] + secret + tag[found.end(1) :]
+
+parts = re.split(r"(<profileitem\b[^>]*>)", text)
+changed = 0
+out = []
+for part in parts:
+    if part.startswith("<profileitem"):
+        updated = replace_item(part)
+        if updated != part:
+            changed += 1
+        out.append(updated)
+    else:
+        out.append(part)
+if changed < 2:
+    redacted = re.sub(r'password="[^"]*"', 'password="[redacted]"', text)
+    print(redacted)
+    raise SystemExit(f"Expected to inline 2 signing passwords, updated {changed}.")
+path.write_text("".join(out))
+Path(os.environ["WORK"], "profiles.path").write_text(str(path))
+print(f"Inlined {changed} signing passwords.")
+PY
+PROFILES_PATH="$(cat "$WORK/profiles.path")"
+tizen cli-config "profiles.path=$PROFILES_PATH"
 
 unzip -q "$ROOT/dist-pkg/Vitrin.wgt" -d "$WORK/stage"
 if ! (
