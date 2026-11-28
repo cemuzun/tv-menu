@@ -65,7 +65,24 @@ if [[ -z "${XDG_RUNTIME_DIR:-}" ]]; then
   mkdir -p "$XDG_RUNTIME_DIR"
   chmod 700 "$XDG_RUNTIME_DIR"
 fi
-eval "$(printf '' | gnome-keyring-daemon --unlock --components=secrets)"
+keyring_out="$WORK/keyring.out"
+keyring_err="$WORK/keyring.err"
+set +e
+printf '' | gnome-keyring-daemon --start --unlock --components=secrets >"$keyring_out" 2>"$keyring_err"
+keyring_status=$?
+set -e
+echo "gnome-keyring-daemon exit ${keyring_status}"
+if [[ -s "$keyring_out" ]]; then
+  cat "$keyring_out"
+fi
+if [[ -s "$keyring_err" ]]; then
+  cat "$keyring_err" >&2
+fi
+if [[ "$keyring_status" -ne 0 ]]; then
+  exit "$keyring_status"
+fi
+# shellcheck disable=SC2046
+eval "$(cat "$keyring_out")"
 export GNOME_KEYRING_CONTROL SSH_AUTH_SOCK
 if [[ -z "${GNOME_KEYRING_CONTROL:-}" ]]; then
   echo "Throwaway keyring did not start." >&2
