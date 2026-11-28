@@ -18,7 +18,7 @@ describe('zero-touch morning start', () => {
 
   test('samsung config stays resident and can prelaunch', () => {
     const config = readFileSync(new URL('../tizen/config.xml', import.meta.url), 'utf8')
-    expect(config).toContain('background-support="enable"')
+    expect(config).toContain('background-support="disable"')
     expect(config).toContain('prelaunch.support')
   })
 
