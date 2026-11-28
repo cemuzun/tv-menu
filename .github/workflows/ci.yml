@@ -19,5 +19,5 @@ jobs:
       - run: bash scripts/build-wgt.sh
       - uses: actions/upload-artifact@v4
         with:
-          name: vitrin-tizen-wgt
+          name: vitrin-tizen-unsigned
           path: dist-pkg/Vitrin.wgt

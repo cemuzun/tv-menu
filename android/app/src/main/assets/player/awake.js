@@ -46,8 +46,20 @@
       })
   }
 
+  function registerTizenKeys() {
+    try {
+      if (window.tizen && tizen.tvinputdevice && tizen.tvinputdevice.registerKeyBatch) {
+        tizen.tvinputdevice.registerKeyBatch(['Menu', 'Exit', 'Info'])
+        push('tizen.tvinputdevice.registerKeyBatch(Menu, Exit, Info)')
+      }
+    } catch (error) {
+      push('registerKeyBatch failed: ' + error)
+    }
+  }
+
   function tizenTick() {
     if (!window.tizen && !window.webapis) return
+    registerTizenKeys()
     try {
       if (window.tizen && tizen.power && tizen.power.request) {
         tizen.power.request('SCREEN', 'SCREEN_NORMAL')

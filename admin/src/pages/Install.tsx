@@ -28,13 +28,13 @@ export function InstallGuide({ t }: { t: (key: string) => string }) {
       <article className="card install-card">
         <h3>{t('installSamsung')}</h3>
         <p>{t('installSamsungHelp')}</p>
+        <p>{t('installSamsungStick')}</p>
+        <a className="block" href="/kurulum/samsung.html">{t('installSamsungSteps')}</a>
         {release.wgtUrl ? (
           <a className="block" href={release.wgtUrl}>{t('installWgt')}</a>
         ) : (
           <p>{t('installSamsungMissing')}</p>
         )}
-        <p>{t('installBrowserHelp')}</p>
-        <a className="block" href="/play/">{t('installBrowser')}</a>
       </article>
     </section>
   )

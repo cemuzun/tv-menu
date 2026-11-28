@@ -61,7 +61,7 @@ if [[ -z "$SIGNED" ]]; then
   echo "tizen package did not produce a .wgt. Check that the certificate profile name is exact." >&2
   exit 1
 fi
-cp "$SIGNED" "$ROOT/dist-pkg/Vitrin-signed.wgt"
+cp "$SIGNED" "$ROOT/dist-pkg/vitrin.wgt"
 
 echo "Connecting to $IP"
 sdb connect "$IP"
@@ -71,4 +71,4 @@ if ! sdb devices | grep -q "$IP"; then
   exit 1
 fi
 tizen install -n "$ROOT/dist-pkg/Vitrin-signed.wgt" -t "$TARGET"
-echo "Installed Vitrin on $TARGET. Open it from the TV app list, not from the browser."
+echo "Installed Vitrin on $TARGET. Open it from the TV app list. The browser is not the Samsung app."
