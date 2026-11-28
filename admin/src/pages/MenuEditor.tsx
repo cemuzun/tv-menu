@@ -59,11 +59,9 @@ export function MenuEditor({
     setError(null)
     try {
       const chosen = form.get('mode') === 'IMAGES' ? 'IMAGES' : 'TEMPLATE'
-      const seconds = Number(form.get('slideshowIntervalSec'))
       const payload: Record<string, unknown> = {
         name: String(form.get('name') || detail.menu.name),
         mode: chosen,
-        slideshowIntervalSec: Number.isInteger(seconds) && seconds >= 3 ? seconds : 10,
       }
       if (chosen === 'TEMPLATE') {
         payload.title = String(form.get('title') || '')
@@ -83,7 +81,6 @@ export function MenuEditor({
           body: JSON.stringify({
             name: String(form.get('screenName') || screen.name),
             orientation: String(form.get('orientation') || screen.orientation),
-            slideshowIntervalSec: Number(form.get('screenInterval') || screen.slideshowIntervalSec || 10),
           }),
         })
       }
@@ -247,10 +244,6 @@ export function MenuEditor({
                 <option value="portrait">{t('portrait')}</option>
               </select>
             </label>
-            <label>
-              {t('slideshowScreen')}
-              <input name="screenInterval" type="number" min={3} max={300} defaultValue={screen.slideshowIntervalSec || 10} />
-            </label>
           </div>
         ) : null}
         <label>
@@ -267,10 +260,6 @@ export function MenuEditor({
             <option value="TEMPLATE">{t('modeTemplate')}</option>
             <option value="IMAGES">{t('menuTypeImages')}</option>
           </select>
-        </label>
-        <label>
-          {t('slideshow')}
-          <input name="slideshowIntervalSec" type="number" min={3} max={300} defaultValue={menu.slideshowIntervalSec || 10} />
         </label>
         {mode === 'TEMPLATE' ? (
           <>

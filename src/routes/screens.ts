@@ -3,7 +3,7 @@ import { assertScreenAccess, loadScreen, requireAuth, requireOwner, requireUser,
 import { hashPassword, normalizeCode } from '../crypto.js'
 import { guardScreenPassword } from '../lockout.js'
 import { imageUrl, originOf, type AppVars, type Deps } from '../deps.js'
-import { showMenuOnScreens } from '../show.js'
+import { replaceScreenPlaylist } from '../show.js'
 import { HttpError } from '../http.js'
 import { publishRemoved, publishScreenById } from '../publish.js'
 import { screenJson } from '../present.js'
@@ -106,19 +106,21 @@ export function registerScreens(app: Hono<{ Variables: AppVars }>, deps: Deps): 
   app.get('/api/screens/:id/pages', async (c) => {
     const screen = await assertScreenAccess(deps.db, c.get('auth'), c.req.param('id'))
     const origin = originOf(c, deps.config)
-    const rows = await deps.db.all<MenuImageRow & { place_order: number }>(
-      `SELECT i.*, p.sort_order AS place_order
+    const named = await deps.db.all<MenuImageRow & { place_order: number; menu_name: string }>(
+      `SELECT i.*, p.sort_order AS place_order, m.name AS menu_name
        FROM screen_images p
        JOIN menu_images i ON i.id = p.image_id
+       JOIN menus m ON m.id = i.menu_id
        WHERE p.screen_id = ?
        ORDER BY p.sort_order ASC, i.created_at ASC`,
       [screen.id],
     )
     return c.json({
-      pages: rows.map((image) => ({
+      pages: named.map((image) => ({
         id: image.id,
         url: imageUrl(origin, image.storage_key, deps.config),
         sortOrder: image.place_order,
+        menuName: image.menu_name,
       })),
     })
   })
@@ -156,15 +158,13 @@ export function registerScreens(app: Hono<{ Variables: AppVars }>, deps: Deps): 
       throw new HttpError(403, 'You can update screens only in your branch', 'FORBIDDEN')
     }
     const body = await readJson(c)
-    const menuId = requiredString(body, 'menuId', 80)
-    const menu = await deps.db.get<{ id: string; business_id: string | null }>('SELECT id, business_id FROM menus WHERE id = ?', [menuId])
-    if (!menu || (screen.business_id && menu.business_id !== screen.business_id)) {
-      throw new HttpError(404, 'Menu not found', 'NOT_FOUND')
+    if (!Array.isArray(body.imageIds) || body.imageIds.some((id) => typeof id !== 'string')) {
+      throw new HttpError(400, 'imageIds is required', 'BAD_FIELD')
     }
-    const interval = body.slideshowIntervalSec === undefined ? null : screenIntervalOf(body.slideshowIntervalSec)
-    const imageIds = Array.isArray(body.imageIds) ? body.imageIds.filter((id): id is string => typeof id === 'string') : null
-    const shown = await showMenuOnScreens(deps, [screen.id], menu.id, originOf(c, deps.config), { imageIds, interval })
-    return c.json({ screen: shown[0] ?? null })
+    const imageIds = body.imageIds.filter((id): id is string => typeof id === 'string')
+    const interval = imageIds.length > 1 && body.slideshowIntervalSec !== undefined ? screenIntervalOf(body.slideshowIntervalSec) : null
+    const shown = await replaceScreenPlaylist(deps, screen, imageIds, interval, originOf(c, deps.config))
+    return c.json({ screen: shown })
   })
 
   app.post('/api/screens/:id/password', async (c) => {

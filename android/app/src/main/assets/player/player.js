@@ -536,7 +536,7 @@
     if (!manifest || !manifest.menu || manifest.menu.mode !== 'IMAGES') return
     var images = manifest.menu.images || []
     if (images.length < 2) return
-    var seconds = (manifest.screen && manifest.screen.slideshowIntervalSec) || manifest.menu.slideshowIntervalSec || 10
+    var seconds = (manifest.screen && manifest.screen.slideshowIntervalSec) || 10
     slideTimer = setInterval(function () {
       var nodes = document.querySelectorAll('.slides img')
       if (!nodes.length) return
