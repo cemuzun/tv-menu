@@ -1,5 +1,8 @@
 name: Tizen package
 
+permissions:
+  contents: write
+
 on:
   workflow_dispatch:
   push:
@@ -49,19 +52,28 @@ jobs:
           else
             echo "Personal distributor certificate is not set. Sideload package skipped. The store package is signed with the author certificate and the SDK public distributor certificate."
           fi
-          if gh release view --json tagName >/dev/null 2>&1; then
-            TAG="$(gh release view --json tagName --jq .tagName)"
-            gh release upload "$TAG" dist-pkg/vitrin-store.wgt --clobber
-            if [ -f dist-pkg/vitrin.wgt ]; then
-              gh release upload "$TAG" dist-pkg/vitrin.wgt --clobber
-            fi
-          else
-            echo "No GitHub release exists yet, so the signed widget was not published."
-            exit 1
-          fi
       - uses: actions/upload-artifact@v4
         if: success()
         with:
           name: vitrin-store-wgt
           path: dist-pkg/vitrin-store.wgt
           if-no-files-found: ignore
+      - name: Publish the signed widget on the latest release
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          if [ ! -f dist-pkg/vitrin-store.wgt ]; then
+            echo "No store package was signed."
+            exit 0
+          fi
+          if ! gh release view --json tagName >/dev/null 2>&1; then
+            echo "No GitHub release exists yet, so the signed widget was not published."
+            exit 1
+          fi
+          TAG="$(gh release view --json tagName --jq .tagName)"
+          gh release upload "$TAG" dist-pkg/vitrin-store.wgt --clobber
+          if [ -f dist-pkg/vitrin.wgt ]; then
+            gh release upload "$TAG" dist-pkg/vitrin.wgt --clobber
+          fi
