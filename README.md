@@ -220,7 +220,7 @@ These calls do not flip **Auto Power Off**. On the TV:
 - **No Signal Power Off** off, and the eco sensor / ambient dimming off if the panel still dims.
 - The self-check cannot read those menus. If the panel still sleeps while the chip says the power request is OK, Auto Power Off is still on.
 
-Portrait and landscape both follow the viewport. The widget’s `screen-orientation` is landscape because most Samsung TV browsers start that way; a commercial display rotated in its own service menu gets the portrait layout from CSS.
+Portrait and landscape both follow the viewport. The widget’s `screen-orientation` is landscape because these sets are installed as a TV app, not a browser tab. A commercial display rotated in its own service menu gets the portrait layout from CSS.
 
 **Install (developer mode)**
 
@@ -237,9 +237,9 @@ tizen package -t wgt -s <YourProfile> -- project/tizen
 tizen install -n Vitrin.wgt -t <DeviceName>
 ```
 
-The repo script zips `config.xml`, `index.html`, `icon.png`, and the player scripts into an unsigned `.wgt`. CI uploads that unsigned archive as `vitrin-tizen-wgt`. A TV rejects it until Tizen Studio signs it. Developer certificates typically expire after about a year; the app then fails to launch until you re-sign. That looks like a dead screen, not a sleep timer.
+The repo script zips `config.xml`, `index.html`, `icon.png`, and the player scripts into an unsigned `.wgt`. CI keeps that archive as `vitrin-tizen-unsigned`. A TV rejects it. The **Tizen package** workflow signs and publishes `vitrin.wgt` only after `TIZEN_AUTHOR_P12_BASE64`, `TIZEN_AUTHOR_PASSWORD`, `TIZEN_DISTRIBUTOR_P12_BASE64`, and `TIZEN_DISTRIBUTOR_PASSWORD` are set. The distributor certificate is issued by Samsung for the DUIDs you list. Developer certificates typically expire after about a year; the app then fails to launch until you re-sign. That looks like a dead screen, not a sleep timer.
 
-Samsung Seller Office and Google Play are left for later. The team installs the Tizen package with `scripts/tizen-sign-install.sh` and the Android package from `/apk`. See `docs/samsung-kurulum.md` and `docs/stick-kurulum.md`.
+Samsung Seller Office is a separate store review and is not required for sideload. The install steps are in `docs/samsung-kurulum.md`. The Android stick path is in `docs/stick-kurulum.md`.
 
 ### Security
 

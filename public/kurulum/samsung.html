@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Samsung’a Vitrin kurma</title>
+    <style>
+      :root { color: #1c1612; background: #efe6d8; font-family: "Segoe UI", sans-serif; line-height: 1.5; }
+      body { margin: 0; }
+      main { width: min(820px, calc(100% - 32px)); margin: 28px auto 72px; display: grid; gap: 16px; }
+      h1, h2 { font-family: Georgia, serif; font-weight: 560; letter-spacing: -0.03em; }
+      h1 { font-size: clamp(36px, 6vw, 56px); margin: 0; }
+      a { color: #9a3412; }
+      article, .note { background: #fffaf4; border: 1px solid #e4d6c6; border-radius: 18px; padding: 18px; }
+      code, pre { font-family: ui-monospace, Consolas, monospace; }
+      pre { white-space: pre-wrap; background: #1c1612; color: #f4efe6; padding: 12px; border-radius: 12px; }
+      table { width: 100%; border-collapse: collapse; }
+      td, th { text-align: left; padding: 8px 6px; border-bottom: 1px solid #efe4d6; vertical-align: top; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <p><a href="/">Vitrin</a></p>
+      <h1>Samsung’a Vitrin kurma</h1>
+      <p>Vitrin, Samsung’da tarayıcı sekmesi değildir. 2018 ve sonrası televizyona imzalı bir uygulama kurulur. İmzalanmamış paket kabul edilmez.</p>
+      <article class="note">
+        <h2>Sabah kendiliğinden açılması</h2>
+        <p>Yan yüklenen uygulamanın her soğuk açılışta kendiliğinden başlaması bu televizyonlarda garanti değildir. O davranış için aynı televizyona bir Android HDMI çubuk takın ve sitedeki APK’yı kurun.</p>
+      </article>
+      <article>
+        <h2>Sizin vermeniz gerekenler</h2>
+        <ul>
+          <li>Samsung Developers hesabının e-postası. Hesabı siz açarsınız.</li>
+          <li>Her televizyonun modeli, yılı ve DUID değeri.</li>
+          <li>Certificate Manager’dan çıkan author ve distributor dosyalarının GitHub sırlarına konduğunun onayı. Parolayı sohbete yazmayın.</li>
+        </ul>
+        <table>
+          <tr><th>Sır</th><th>Ne</th></tr>
+          <tr><td><code>TIZEN_AUTHOR_P12_BASE64</code></td><td>author.p12, base64</td></tr>
+          <tr><td><code>TIZEN_AUTHOR_PASSWORD</code></td><td>Author parolası</td></tr>
+          <tr><td><code>TIZEN_DISTRIBUTOR_P12_BASE64</code></td><td>distributor.p12, base64</td></tr>
+          <tr><td><code>TIZEN_DISTRIBUTOR_PASSWORD</code></td><td>Distributor parolası</td></tr>
+        </table>
+        <p>Bu dört sır durunca imzalı <code>vitrin.wgt</code> son sürüme yüklenir. Sırlar yokken yayınlanan bir kurulum paketi yoktur.</p>
+      </article>
+      <article>
+        <h2>1. Geliştirici modu</h2>
+        <ol>
+          <li>Televizyon ve bilgisayar aynı ağda olsun.</li>
+          <li>Uygulamalar açıkken kumandada <code>1 2 3 4 5</code> basın.</li>
+          <li>Geliştirici modunu açın. Host PC IP alanına bu bilgisayarın adresini yazın.</li>
+          <li>Televizyonu kapatıp açın.</li>
+          <li>DUID’i bu pencereden, <strong>Destek → Samsung ile iletişim → Benzersiz cihaz kimliği</strong> yolundan, ya da <code>sdb shell 0 getduid</code> ile okuyun.</li>
+        </ol>
+      </article>
+      <article>
+        <h2>2. Sertifika</h2>
+        <p>Tizen Studio’ya TV Extensions ve Samsung Certificate Extension kurun. Certificate Manager’da <strong>Samsung → TV</strong> profili açın, Samsung hesabıyla girin ve her televizyonun DUID’ini distributor sertifikasına ekleyin. Düz Tizen sertifikası televizyona kurulmaz.</p>
+        <p>İlk kurulumda Device Manager’da <strong>Permit to install applications</strong> deyin. Author sertifikasının yedeğini saklayın. Sonraki sürümler aynı author ile imzalanmalıdır. Distributor sertifikası yaklaşık bir yıl sonra yenilenir.</p>
+      </article>
+      <article>
+        <h2>3. Kurulum</h2>
+        <pre>bash scripts/tizen-sign-install.sh --profile VitrinTV --ip 192.168.1.40</pre>
+        <p>Uygulamayı Smart Hub’daki listeden açın. İlk açılışta 4 haneli kimlik ve şifre görünür. Panelden ekranı ekleyin. Sonraki açılışlarda menü tam ekran gelir. Ağ yoksa son görseller durur.</p>
+        <p>Kodu yeniden göstermek için panelde <strong>Kodu TV’de göster</strong> deyin, ya da kumandada OK’ye uzun basın veya Menu tuşuna basın. <strong>Ekranı sil</strong> televizyonu yeni kimlikle sıfırlar.</p>
+      </article>
+      <article>
+        <h2>4. Mağaza</h2>
+        <p>Seller Office ayrı bir yoldur ve sideload sertifikasını kullanmaz. Başvuru satıcı hesabı, açıklama, simge, ekran görüntüsü ve gizlilik sayfası ister. Samsung sabit süre vermez. Temiz bir başvuru çoğu zaman birkaç iş günü sürer; her ret turu bunu uzatır. Birkaç televizyon için DUID’li sertifika yeter, mağaza şart değildir.</p>
+        <p>Ayrıntılı metin depoda <code>docs/samsung-kurulum.md</code> dosyasındadır.</p>
+      </article>
+    </main>
+  </body>
+</html>
