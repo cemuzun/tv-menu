@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="tr">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Vitrin gizlilik / Privacy</title>
+    <style>
+      :root { color: #1c1612; background: #efe6d8; font-family: "Segoe UI", sans-serif; line-height: 1.5; }
+      body { margin: 0; }
+      main { width: min(820px, calc(100% - 32px)); margin: 28px auto 72px; display: grid; gap: 16px; }
+      h1, h2 { font-family: Georgia, serif; font-weight: 560; letter-spacing: -0.03em; }
+      h1 { font-size: clamp(36px, 6vw, 52px); margin: 0; }
+      article { background: #fffaf4; border: 1px solid #e4d6c6; border-radius: 18px; padding: 18px; }
+      a { color: #9a3412; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <p><a href="/">Vitrin</a></p>
+      <h1>Gizlilik</h1>
+      <article>
+        <p>Veri sorumlusu: <strong>[VERİ SORUMLUSU]</strong>. İletişim: <strong>[DESTEK E-POSTASI]</strong>. Bu iki alanı mağaza başvurusundan önce işletme sahibi doldurur.</p>
+        <h2>Televizyon uygulaması</h2>
+        <p>Uygulama, televizyonun kendi belleğinde şunları tutar: ekran kimliği, 4 haneli ekran şifresi, cihaz belirteci, sunucu adresi, son menü bildirimi ve indirilen menü görselleri. Bunlar menüyü ağ kesilse de gösterebilmek içindir.</p>
+        <p>Uygulama bu bilgileri, varsayılan olarak <code>https://vitrin.cberkuzun.workers.dev</code> adresindeki Vitrin sunucusuna gönderir. Amaç menüyü, görselleri ve ekranın açık olduğunu iletmektir. Reklam ağı veya başka bir analiz şirketi yoktur.</p>
+        <p>Uygulama silindiğinde bu yerel kayıtlar da silinir. Televizyonun dışında bir hesap şifresi tutulmaz.</p>
+        <h2>İşletme paneli</h2>
+        <p>Panelde hesap e-postası, ad, parola özeti (parolanın kendisi değil), işletme, şube, ekran ve menü içeriği ile yüklenen görseller tutulur. Bunlar menüyü televizyona yayınlamak içindir.</p>
+        <p>Veriler satılmaz. Saklama, hesap durduğu veya silindiği zamana kadardır. Silme isteği için yukarıdaki destek adresine yazın.</p>
+      </article>
+      <h1>Privacy</h1>
+      <article lang="en">
+        <p>Data controller: <strong>[DATA CONTROLLER]</strong>. Contact: <strong>[SUPPORT EMAIL]</strong>. The business owner fills both in before submitting the store listing.</p>
+        <h2>TV app</h2>
+        <p>The app keeps, on the television, the screen ID, the 4-digit screen password, a device token, the server address, the last menu manifest, and the downloaded menu images. This is so the menu can still appear when the network is down.</p>
+        <p>The app sends those values to the Vitrin server, by default <code>https://vitrin.cberkuzun.workers.dev</code>, to fetch the menu and images and to report that the screen is on. There is no advertising network and no separate analytics company.</p>
+        <p>Uninstalling the app deletes this local data. The TV app does not keep a panel account password.</p>
+        <h2>Business panel</h2>
+        <p>The panel stores the account email, name, a password hash (not the password itself), the business, branches, screens, menu content, and uploaded images. That is what gets published to the television.</p>
+        <p>The data is not sold. It is kept until the account is closed or deleted. Write to the support address above to ask for deletion.</p>
+      </article>
+    </main>
+  </body>
+</html>

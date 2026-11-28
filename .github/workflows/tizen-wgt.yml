@@ -8,6 +8,7 @@ on:
       - "player/**"
       - "scripts/build-wgt.sh"
       - "scripts/tizen-ci-sign.sh"
+      - "scripts/tizen-store-sign.sh"
       - ".github/workflows/tizen-wgt.yml"
 
 jobs:
@@ -30,21 +31,28 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -eu
-          if [ -z "$TIZEN_AUTHOR_P12_BASE64" ] || [ -z "$TIZEN_AUTHOR_PASSWORD" ] || [ -z "$TIZEN_DISTRIBUTOR_P12_BASE64" ] || [ -z "$TIZEN_DISTRIBUTOR_PASSWORD" ]; then
-            echo "Unsigned widget only. A TV will not install it."
-            echo "Create a Samsung TV certificate in Tizen Studio Certificate Manager, with every TV DUID on the distributor certificate, then set TIZEN_AUTHOR_P12_BASE64, TIZEN_AUTHOR_PASSWORD, TIZEN_DISTRIBUTOR_P12_BASE64, and TIZEN_DISTRIBUTOR_PASSWORD."
+          if [ -z "$TIZEN_AUTHOR_P12_BASE64" ] || [ -z "$TIZEN_AUTHOR_PASSWORD" ]; then
+            echo "No store package. Create the author certificate in Samsung Certificate Manager (Samsung account) and set TIZEN_AUTHOR_P12_BASE64 and TIZEN_AUTHOR_PASSWORD."
+            echo "Back up that author certificate. Every store update must use the same one."
+            echo "TIZEN_DISTRIBUTOR_P12_BASE64 and TIZEN_DISTRIBUTOR_PASSWORD are only for sideload. Samsung signs the store package with its own distributor certificate at publish."
             exit 0
           fi
           curl -fsSL -o /tmp/tizen-web-cli.bin "https://download.tizen.org/sdk/Installer/tizen-studio_5.6/web-cli_Tizen_Studio_5.6_ubuntu-64.bin"
           chmod +x /tmp/tizen-web-cli.bin
           /tmp/tizen-web-cli.bin --accept-license "$HOME/tizen-studio"
-          echo "$HOME/tizen-studio/tools/ide/bin" >> "$GITHUB_PATH"
-          echo "$HOME/tizen-studio/tools" >> "$GITHUB_PATH"
           export PATH="$HOME/tizen-studio/tools/ide/bin:$HOME/tizen-studio/tools:$PATH"
-          bash scripts/tizen-ci-sign.sh
+          bash scripts/tizen-store-sign.sh
+          if [ -n "$TIZEN_DISTRIBUTOR_P12_BASE64" ] && [ -n "$TIZEN_DISTRIBUTOR_PASSWORD" ]; then
+            bash scripts/tizen-ci-sign.sh
+          else
+            echo "Distributor certificate is not set. Sideload package skipped. Store package uses the author certificate only."
+          fi
           if gh release view --json tagName >/dev/null 2>&1; then
             TAG="$(gh release view --json tagName --jq .tagName)"
-            gh release upload "$TAG" dist-pkg/vitrin.wgt --clobber
+            gh release upload "$TAG" dist-pkg/vitrin-store.wgt --clobber
+            if [ -f dist-pkg/vitrin.wgt ]; then
+              gh release upload "$TAG" dist-pkg/vitrin.wgt --clobber
+            fi
           else
             echo "No GitHub release exists yet, so the signed widget was not published."
             exit 1

@@ -37,6 +37,10 @@
       unknown: 'okunamadı',
       off: 'kapalı',
       on: 'açık',
+      exitTitle: 'Uygulamadan çıkılsın mı?',
+      exitBody: 'Menü kapanır. Televizyonu açınca Vitrin yine menüyü gösterir.',
+      exitYes: 'Evet, çık',
+      exitNo: 'Hayır',
     },
     en: {
       kicker: 'Vitrin',
@@ -74,6 +78,10 @@
       unknown: 'unreadable',
       off: 'off',
       on: 'on',
+      exitTitle: 'Leave the app?',
+      exitBody: 'The menu closes. Vitrin shows it again the next time the TV opens the app.',
+      exitYes: 'Yes, leave',
+      exitNo: 'No',
     },
   }
 
@@ -161,7 +169,9 @@
     var fromQuery = new URLSearchParams(location.search).get('server')
     if (fromQuery) return fromQuery.replace(/\/$/, '')
     var saved = storageGet('vitrin.server')
-    return saved ? saved.replace(/\/$/, '') : ''
+    if (saved) return saved.replace(/\/$/, '')
+    if (!isHttpPage()) return 'https://vitrin.cberkuzun.workers.dev'
+    return ''
   }
 
   function hexColor(value, fallback) {
@@ -794,6 +804,47 @@
     return key === 'Enter' || key === 'OK' || key === 'Accept' || code === 13 || code === 23 || code === 66
   }
 
+  function isReturnKey(event) {
+    var key = event.key || ''
+    var code = event.keyCode
+    return key === 'XF86Back' || key === 'Back' || code === 10009
+  }
+
+  function hideExitConfirm() {
+    var box = document.getElementById('exit-confirm')
+    if (box) box.remove()
+  }
+
+  function leaveApp() {
+    try {
+      if (window.tizen && tizen.application && tizen.application.getCurrentApplication) {
+        tizen.application.getCurrentApplication().exit()
+      }
+    } catch (error) {}
+  }
+
+  function showExitConfirm() {
+    if (document.getElementById('exit-confirm')) return
+    var box = document.createElement('section')
+    box.id = 'exit-confirm'
+    box.className = 'exit-confirm'
+    box.setAttribute('role', 'dialog')
+    box.innerHTML =
+      '<div><h1>' +
+      esc(t('exitTitle')) +
+      '</h1><p>' +
+      esc(t('exitBody')) +
+      '</p><button type="button" id="exit-yes">' +
+      esc(t('exitYes')) +
+      '</button><button type="button" id="exit-no">' +
+      esc(t('exitNo')) +
+      '</button></div>'
+    document.body.appendChild(box)
+    document.getElementById('exit-yes').onclick = leaveApp
+    document.getElementById('exit-no').onclick = hideExitConfirm
+    document.getElementById('exit-yes').focus()
+  }
+
   function menuKey(event) {
     var key = event.key || ''
     var code = event.keyCode
@@ -807,13 +858,23 @@
       showPairing(30)
       return
     }
-    if (event.key === 'Escape' || event.keyCode === 27 || event.keyCode === 4 || event.keyCode === 10009) {
+    if (isReturnKey(event)) {
+      if (document.activeElement && document.activeElement.tagName === 'INPUT') return
+      event.preventDefault()
       if (document.getElementById('pair-overlay')) {
         hidePairing()
         return
       }
-      settingsOpen = false
-      renderSettings()
+      if (settingsOpen) {
+        settingsOpen = false
+        renderSettings()
+        return
+      }
+      if (document.getElementById('exit-confirm')) {
+        hideExitConfirm()
+        return
+      }
+      showExitConfirm()
       return
     }
     if (!centerKey(event)) return
@@ -829,6 +890,16 @@
     if (!centerKey(event)) return
     if (holdTimer) clearTimeout(holdTimer)
     holdTimer = null
+  })
+
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) {
+      if (slideTimer) clearInterval(slideTimer)
+      slideTimer = null
+      return
+    }
+    if (manifest) armSlideshow()
+    if (window.VitrinAwake) VitrinAwake.kick()
   })
 
   document.getElementById('awake-chip').onclick = openSettings
