@@ -1118,6 +1118,18 @@ function ScreenView({
       </form>
       <button
         type="button"
+        className="block"
+        onClick={() => {
+          setError(null)
+          void api(`/api/screens/${screen.id}/show-code`, { method: 'POST' })
+            .then(() => setNotice(t('codeOnTv')))
+            .catch((caught: unknown) => setError(explain(t, caught)))
+        }}
+      >
+        {t('showCodeOnTv')}
+      </button>
+      <button
+        type="button"
         className="danger block"
         onClick={() => {
           if (!window.confirm(t('removeConfirm'))) return

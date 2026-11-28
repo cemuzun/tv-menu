@@ -1008,4 +1008,43 @@ describe('vitrin api', () => {
     const boot = (await (await app.request('/api/player/bootstrap', { method: 'POST' })).json()) as { publicId: string }
     expect(notes).toEqual([boot.publicId])
   })
+
+  test('showing the screen code pushes a temporary overlay command', async () => {
+    const notes: Array<{ id: string; command?: { type: string; seconds?: number } }> = []
+    const app = createApp({
+      db: openNodeDb(':memory:'),
+      media: new MemoryMedia(),
+      config: testConfig(),
+      notify: async (publicId, command) => {
+        notes.push({ id: publicId, command })
+      },
+    })
+    const signup = await app.request('/api/auth/signup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'code@cafe.test', password: 'password1', name: 'Owner', businessName: 'Code' }),
+    })
+    const cafe = (await signup.json()) as { token: string }
+    const headers = { authorization: `Bearer ${cafe.token}`, 'content-type': 'application/json' }
+    const branch = (await (
+      await app.request('/api/branches', { method: 'POST', headers, body: JSON.stringify({ name: 'Salon' }) })
+    ).json()) as { branch: { id: string } }
+    const boot = (await (await app.request('/api/player/bootstrap', { method: 'POST' })).json()) as {
+      publicId: string
+      password: string
+    }
+    const claimed = await app.request('/api/screens/claim', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ publicId: boot.publicId, password: boot.password, name: 'TV', branchId: branch.branch.id }),
+    })
+    const screen = ((await claimed.json()) as { screen: { id: string } }).screen
+    const shown = await app.request(`/api/screens/${screen.id}/show-code`, { method: 'POST', headers })
+    expect(shown.status).toBe(200)
+    const body = (await shown.json()) as { seconds: number }
+    expect(body.seconds).toBe(150)
+    expect(notes.some((note) => note.id === boot.publicId && note.command?.type === 'showCode' && note.command.seconds === 150)).toBe(true)
+    const deleted = await app.request(`/api/screens/${screen.id}`, { method: 'DELETE', headers })
+    expect(deleted.status).toBe(200)
+  })
 })

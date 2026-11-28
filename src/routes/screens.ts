@@ -183,7 +183,20 @@ export function registerScreens(app: Hono<{ Variables: AppVars }>, deps: Deps): 
       now,
       screen.id,
     ])
+    if (deps.notify) await deps.notify(screen.public_id, { type: 'credentials', password })
     return c.json({ ok: true })
+  })
+
+  app.post('/api/screens/:id/show-code', async (c) => {
+    const auth = c.get('auth')
+    const screen = await assertScreenAccess(deps.db, c.get('auth'), c.req.param('id'))
+    if (!auth || auth.typ !== 'user') throw new HttpError(403, 'The business account shows the screen code', 'FORBIDDEN')
+    if (auth.role === 'BRANCH_MANAGER' && auth.branchId !== screen.branch_id) {
+      throw new HttpError(403, 'You can update screens only in your branch', 'FORBIDDEN')
+    }
+    const seconds = 150
+    if (deps.notify) await deps.notify(screen.public_id, { type: 'showCode', seconds })
+    return c.json({ ok: true, seconds })
   })
 
   app.patch('/api/screens/:id', async (c) => {

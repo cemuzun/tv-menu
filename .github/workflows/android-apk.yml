@@ -57,8 +57,8 @@ jobs:
           test -f app/build/outputs/apk/release/app-release.apk
           cp app/build/outputs/apk/release/app-release.apk "$GITHUB_WORKSPACE/vitrin.apk"
           cd "$GITHUB_WORKSPACE"
-          if gh release view v1.1.0 >/dev/null 2>&1; then
-            gh release upload v1.1.0 vitrin.apk --clobber
+          if gh release view v1.2.0 >/dev/null 2>&1; then
+            gh release upload v1.2.0 vitrin.apk --clobber
           else
-            gh release create v1.1.0 vitrin.apk --title "Vitrin 1.1.0" --notes "Release-signed sideload build. https://vitrin.cberkuzun.workers.dev/apk"
+            gh release create v1.2.0 vitrin.apk --title "Vitrin 1.2.0" --notes "Release-signed sideload build. Turns the TV on straight into the saved menu. https://vitrin.cberkuzun.workers.dev/apk"
           fi
