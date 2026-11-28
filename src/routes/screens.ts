@@ -1,12 +1,12 @@
 import type { Context, Hono } from 'hono'
-import { assertScreenAccess, requireAuth, requireOwner, requireUser, requireSuper, scopedBusinessId } from '../access.js'
+import { assertScreenAccess, loadScreen, requireAuth, requireOwner, requireUser, requireSuper, scopedBusinessId } from '../access.js'
 import { normalizeCode } from '../crypto.js'
 import { guardScreenPassword } from '../lockout.js'
 import { originOf, type AppVars, type Deps } from '../deps.js'
 import { HttpError } from '../http.js'
 import { publishRemoved, publishScreenById } from '../publish.js'
 import { screenJson } from '../present.js'
-import type { AuthToken, MenuRow, ScreenRow } from '../types.js'
+import type { AuthToken, MenuImageRow, MenuRow, ScreenRow } from '../types.js'
 import { asObject, optionalString, orientationOf, requiredString, screenIntervalOf } from '../validate.js'
 
 async function readJson(c: Context): Promise<Record<string, unknown>> {
@@ -155,9 +155,37 @@ export function registerScreens(app: Hono<{ Variables: AppVars }>, deps: Deps): 
       throw new HttpError(403, 'You can remove screens only from your branch', 'FORBIDDEN')
     }
     if (auth.role !== 'SUPER_ADMIN' && auth.role !== 'OWNER' && auth.role !== 'BRANCH_MANAGER') requireOwner(auth)
-    await deps.db.run('DELETE FROM screens WHERE id = ?', [screen.id])
-    await publishRemoved(deps, screen.public_id, originOf(c, deps.config))
+    await retireScreen(deps, screen, originOf(c, deps.config))
     return c.json({ ok: true })
+  })
+
+  app.post('/api/admin/screens/:id/assign', async (c) => {
+    requireSuper(c.get('auth'))
+    const body = await readJson(c)
+    const screen = await loadScreen(deps.db, c.req.param('id'))
+    if (screen.business_id) throw new HttpError(409, 'This screen is already registered to another business', 'ALREADY_CLAIMED')
+    const businessId = requiredString(body, 'businessId', 80)
+    const branchId = requiredString(body, 'branchId', 80)
+    const business = await deps.db.get<{ id: string }>('SELECT id FROM businesses WHERE id = ?', [businessId])
+    if (!business) throw new HttpError(404, 'Business not found', 'NOT_FOUND')
+    const branch = await deps.db.get<{ id: string; business_id: string }>('SELECT id, business_id FROM branches WHERE id = ?', [
+      branchId,
+    ])
+    if (!branch || branch.business_id !== businessId) throw new HttpError(404, 'Branch not found', 'NOT_FOUND')
+    const now = new Date().toISOString()
+    await deps.db.run('UPDATE screens SET business_id = ?, branch_id = ?, updated_at = ? WHERE id = ?', [
+      businessId,
+      branch.id,
+      now,
+      screen.id,
+    ])
+    if (screen.menu_id) {
+      await deps.db.run('UPDATE menus SET business_id = ? WHERE id = ? AND business_id IS NULL', [businessId, screen.menu_id])
+    }
+    await publishScreenById(deps, screen.id, originOf(c, deps.config))
+    const updated = await deps.db.get<ScreenRow>('SELECT * FROM screens WHERE id = ?', [screen.id])
+    if (!updated) throw new HttpError(404, 'Screen not found', 'NOT_FOUND')
+    return c.json({ screen: await withMenuName(deps, updated) })
   })
 
   app.get('/api/admin/screens', async (c) => {
@@ -178,4 +206,25 @@ export function registerScreens(app: Hono<{ Variables: AppVars }>, deps: Deps): 
     }
     return c.json({ screens })
   })
+}
+
+async function retireScreen(deps: Deps, screen: ScreenRow, origin: string): Promise<void> {
+  await deps.db.run('DELETE FROM screen_images WHERE screen_id = ?', [screen.id])
+  const menuId = screen.menu_id
+  await deps.db.run('DELETE FROM screens WHERE id = ?', [screen.id])
+  if (menuId) {
+    const others = await deps.db.get<{ id: string }>('SELECT id FROM screens WHERE menu_id = ?', [menuId])
+    const menu = await deps.db.get<{ business_id: string | null }>('SELECT business_id FROM menus WHERE id = ?', [menuId])
+    if (!others && menu && !menu.business_id) {
+      const images = await deps.db.all<MenuImageRow>('SELECT * FROM menu_images WHERE menu_id = ?', [menuId])
+      for (const image of images) {
+        await deps.db.run('DELETE FROM screen_images WHERE image_id = ?', [image.id])
+        await deps.media.delete(image.storage_key)
+      }
+      await deps.db.run('DELETE FROM menu_images WHERE menu_id = ?', [menuId])
+      await deps.db.run('DELETE FROM menu_items WHERE menu_id = ?', [menuId])
+      await deps.db.run('DELETE FROM menus WHERE id = ?', [menuId])
+    }
+  }
+  await publishRemoved(deps, screen.public_id, origin)
 }

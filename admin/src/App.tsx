@@ -5,6 +5,7 @@ import { Businesses } from './pages/Businesses'
 import { Dashboard } from './pages/Dashboard'
 import { Gate, TvPage } from './pages/Gate'
 import { MenuEditor } from './pages/MenuEditor'
+import { PasswordForm } from './pages/Password'
 import { usePath } from './ui'
 
 export function App() {
@@ -64,9 +65,12 @@ export function App() {
   let body = <p className="muted">{t('loading')}</p>
   if (me !== undefined) {
     if (tv) body = <TvPage publicId={decodeURIComponent(tv[1] ?? '')} me={account} t={t} go={go} onAuth={() => void refresh()} />
+    else if (path === '/app/password' && account) body = <PasswordForm t={t} mode="user" />
+    else if (path === '/password' && screenSession) body = <PasswordForm t={t} mode="screen" />
     else if (businessPath && account?.role === 'SUPER_ADMIN') {
       body = (
         <Dashboard
+          key={decodeURIComponent(businessPath[1] ?? '')}
           me={account}
           t={t}
           lang={lang}
@@ -97,11 +101,12 @@ export function App() {
           screen={screenSession.screen}
         />
       )
-    } else if (path === '/app' && account) body = <Dashboard me={account} t={t} lang={lang} go={go} />
+    } else if (path === '/app' && account?.role === 'SUPER_ADMIN') body = <p className="muted">{t('loading')}</p>
+    else if (path === '/app' && account) body = <Dashboard me={account} t={t} lang={lang} go={go} />
     else body = <Gate t={t} go={go} onAuth={() => void refresh()} initial={path === '/signup' ? 'signup' : 'screen'} />
   }
 
-  const showBar = path.startsWith('/app') || path === '/edit'
+  const showBar = path.startsWith('/app') || path === '/edit' || path === '/password'
   return (
     <>
       {showBar && account ? (
@@ -135,6 +140,15 @@ export function App() {
             )}
           </nav>
           {langSwitch}
+          <a
+            href="/app/password"
+            onClick={(event) => {
+              event.preventDefault()
+              go('/app/password')
+            }}
+          >
+            {t('changePassword')}
+          </a>
           <button type="button" className="secondary" onClick={() => void logout()}>
             {t('logout')}
           </button>
@@ -143,6 +157,15 @@ export function App() {
       {showBar && screenSession ? (
         <header className="topbar">
           <span className="brand">{t('brand')}</span>
+          <a
+            href="/password"
+            onClick={(event) => {
+              event.preventDefault()
+              go('/password')
+            }}
+          >
+            {t('changePassword')}
+          </a>
           {langSwitch}
           <button type="button" className="secondary" onClick={() => void logout()}>
             {t('logout')}

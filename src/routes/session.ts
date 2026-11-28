@@ -1,9 +1,10 @@
 import { setCookie } from 'hono/cookie'
 import type { Context, Hono } from 'hono'
 import { createBusinessWithOwner } from '../accounts.js'
-import { assertScreenAccess } from '../access.js'
-import { normalizeCode, signJwt, verifyPassword } from '../crypto.js'
-import { guardScreenPassword } from '../lockout.js'
+import { assertScreenAccess, requireUser } from '../access.js'
+import { hashPassword, normalizeCode, signJwt, verifyPassword } from '../crypto.js'
+import { assertUnlocked, guardScreenPassword, recordFailure, recordSuccess } from '../lockout.js'
+import { clientIp } from './rate.js'
 import type { AppVars, Deps } from '../deps.js'
 import { HttpError } from '../http.js'
 import { userJson, screenJson } from '../present.js'
@@ -78,6 +79,22 @@ export function registerSession(app: Hono<{ Variables: AppVars }>, deps: Deps, l
     return c.json({ token, user: userJson(user) })
   })
 
+  app.post('/api/auth/password', async (c) => {
+    limit(c, 'password', 8, 15 * 60 * 1000)
+    const auth = requireUser(c.get('auth'))
+    const body = await readJson(c)
+    const current = userPassword(body, 'currentPassword')
+    const next = userPassword(body, 'newPassword')
+    const user = await deps.db.get<UserRow>('SELECT * FROM users WHERE id = ?', [auth.sub])
+    const ok = user ? await verifyPassword(current, user.password_hash, deps.config.jwtSecret) : false
+    if (!user || !ok) throw new HttpError(401, 'Email or password is wrong', 'BAD_LOGIN')
+    await deps.db.run('UPDATE users SET password_hash = ? WHERE id = ?', [
+      await hashPassword(next, deps.config.jwtSecret),
+      user.id,
+    ])
+    return c.json({ ok: true })
+  })
+
   app.post('/api/auth/logout', (c) => {
     setCookie(c, 'vitrin_session', '', {
       httpOnly: true,
@@ -136,6 +153,33 @@ export function registerSession(app: Hono<{ Variables: AppVars }>, deps: Deps, l
       ? ((await deps.db.get<{ name: string }>('SELECT name FROM menus WHERE id = ?', [screen.menu_id]))?.name ?? null)
       : null
     return c.json({ token, screen: screenJson(screen, menuName) })
+  })
+
+  app.post('/api/screen-auth/password', async (c) => {
+    limit(c, 'screen-password', 8, 15 * 60 * 1000)
+    const auth = c.get('auth')
+    if (!auth || auth.typ !== 'screen') throw new HttpError(403, 'Screen login required', 'FORBIDDEN')
+    const body = await readJson(c)
+    const current = typeof body.currentPassword === 'string' ? body.currentPassword.trim() : ''
+    const next = typeof body.newPassword === 'string' ? body.newPassword.trim() : ''
+    if (!/^\d{4}$/.test(next)) throw new HttpError(400, 'Screen password must be 4 digits', 'BAD_SCREEN_PASSWORD')
+    const screen = await deps.db.get<ScreenRow>('SELECT * FROM screens WHERE id = ?', [auth.sub])
+    if (!screen) throw new HttpError(401, 'Screen ID or password is wrong', 'BAD_LOGIN')
+    const ip = clientIp(c)
+    await assertUnlocked(deps.db, screen.public_id, ip)
+    const ok = /^\d{4}$/.test(current) && (await verifyPassword(current, screen.password_hash, deps.config.jwtSecret))
+    if (!ok) {
+      await recordFailure(deps.db, screen.public_id, ip)
+      throw new HttpError(401, 'Screen ID or password is wrong', 'BAD_LOGIN')
+    }
+    await recordSuccess(deps.db, screen.public_id, ip)
+    const now = new Date().toISOString()
+    await deps.db.run('UPDATE screens SET password_hash = ?, updated_at = ? WHERE id = ?', [
+      await hashPassword(next, deps.config.jwtSecret),
+      now,
+      screen.id,
+    ])
+    return c.json({ ok: true })
   })
 
   app.get('/api/tv/:publicId', async (c) => {

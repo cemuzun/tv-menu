@@ -92,6 +92,7 @@
   var FALLBACK_MS = 15 * 60 * 1000
   var pollTimer = null
   var heartTimer = null
+  var resetting = false
   var shownRevision = ''
   var imageUrls = ''
 
@@ -504,6 +505,10 @@
   }
 
   function applyManifest(next) {
+    if (next && next.removed) {
+      if (!resetting) resetIdentity()
+      return
+    }
     var urls = next.menu && next.menu.images ? next.menu.images.map(function (image) { return image.url }).join('|') : ''
     if (urls !== imageUrls) {
       imageUrls = urls
@@ -660,6 +665,7 @@
     }
     saveState()
     storageSet('vitrin.server', state.serverUrl)
+    resetting = false
     armLoops()
   }
 
@@ -702,6 +708,7 @@
   }
 
   function resetIdentity() {
+    resetting = true
     var finish = function () {
       storageRemove('vitrin.device')
       try {
