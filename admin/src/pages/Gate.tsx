@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, setToken, type Account } from '../api'
 import { Banner, explain } from '../ui'
+import { InstallGuide } from './Install'
 
 type Mode = 'screen' | 'login' | 'signup'
 
@@ -75,6 +76,7 @@ export function Gate({
           <h1>{t('tagline')}</h1>
         </div>
         <p>{t('heroNote')}</p>
+        <a className="install-jump" href="#install">{t('installTitle')}</a>
       </section>
       <section className="panel">
         <div className="switch">
@@ -131,6 +133,7 @@ export function Gate({
           </button>
         </form>
       </section>
+      <InstallGuide t={t} />
     </div>
   )
 }

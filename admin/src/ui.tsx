@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { ApiError } from './api'
 import type { Lang } from './i18n'
 
@@ -46,4 +46,35 @@ export function formatSeen(iso: string | null, neverLabel: string, lang: Lang): 
 export function Banner({ message }: { message: string | null }) {
   if (!message) return null
   return <div className="banner">{message}</div>
+}
+
+export function Modal({
+  title,
+  closeLabel,
+  onClose,
+  children,
+}: {
+  title: string
+  closeLabel: string
+  onClose: () => void
+  children: ReactNode
+}) {
+  useEffect(() => {
+    function onKey(event: KeyboardEvent): void {
+      if (event.key === 'Escape') onClose()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [onClose])
+  return (
+    <div className="modal-back" onClick={onClose}>
+      <div className="modal" role="dialog" aria-modal="true" aria-label={title} onClick={(event) => event.stopPropagation()}>
+        <div className="row" style={{ justifyContent: 'space-between' }}>
+          <h2>{title}</h2>
+          <button type="button" className="secondary" onClick={onClose}>{closeLabel}</button>
+        </div>
+        {children}
+      </div>
+    </div>
+  )
 }

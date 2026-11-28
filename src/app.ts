@@ -90,6 +90,7 @@ export function createApp(deps: Deps): Hono<{ Variables: AppVars }> {
       versionCode: ANDROID_RELEASE.versionCode,
       versionName: ANDROID_RELEASE.versionName,
       apkUrl: `${origin}/apk`,
+      wgtUrl: ANDROID_RELEASE.wgtDownloadUrl,
     })
   })
 

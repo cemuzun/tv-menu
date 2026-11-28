@@ -103,8 +103,12 @@ export function registerMenus(app: Hono<{ Variables: AppVars }>, deps: Deps): vo
     }
     const auth = c.get('auth')
     let screens = menu.business_id
-      ? await deps.db.all<{ id: string; name: string; public_id: string; branch_id: string | null }>(
-          'SELECT id, name, public_id, branch_id FROM screens WHERE business_id = ? ORDER BY name ASC',
+      ? await deps.db.all<{ id: string; name: string; public_id: string; branch_id: string | null; branch_name: string | null }>(
+          `SELECT s.id, s.name, s.public_id, s.branch_id, b.name AS branch_name
+           FROM screens s
+           LEFT JOIN branches b ON b.id = s.branch_id
+           WHERE s.business_id = ?
+           ORDER BY b.name ASC, s.name ASC`,
           [menu.business_id],
         )
       : []
@@ -122,6 +126,7 @@ export function registerMenus(app: Hono<{ Variables: AppVars }>, deps: Deps): vo
         name: screen.name,
         publicId: screen.public_id,
         branchId: screen.branch_id,
+        branchName: screen.branch_name,
       })),
     })
   })

@@ -62,10 +62,11 @@ describe('vitrin api', () => {
     expect(apk.headers.get('location')).toBe(ANDROID_RELEASE.apkDownloadUrl)
     const version = await app.request('/api/app/version')
     expect(version.status).toBe(200)
-    const body = (await version.json()) as { versionCode: number; versionName: string; apkUrl: string }
+    const body = (await version.json()) as { versionCode: number; versionName: string; apkUrl: string; wgtUrl: string | null }
     expect(body.versionCode).toBe(ANDROID_RELEASE.versionCode)
     expect(body.versionName).toBe(ANDROID_RELEASE.versionName)
     expect(body.apkUrl).toBe('http://localhost/apk')
+    expect(body.wgtUrl).toBeNull()
   })
 
   test('schema file matches the embedded SQL', () => {
@@ -474,6 +475,12 @@ describe('vitrin api', () => {
     }
     expect(manifestA.menu.images.map((image) => image.id)).toEqual([pageOne])
     expect(manifestB.menu.images.map((image) => image.id)).toEqual([pageTwo])
+    const detail = (await (await app.request(`/api/menus/${menu.menu.id}`, { headers: ownerHeaders })).json()) as {
+      screens: Array<{ id: string; branchName: string | null }>
+    }
+    expect(detail.screens.map((row) => row.branchName)).toEqual(['Salon', 'Salon'])
+    const menuList = (await (await app.request('/api/menus', { headers: ownerHeaders })).json()) as { menus: Array<{ name: string }> }
+    expect(menuList.menus.map((row) => row.name)).toContain('PDF')
 
     const superToken = await login(app, 'cem@vitrin.local', 'super-secret-1')
     const denied = await app.request('/api/branches', { headers: { authorization: `Bearer ${superToken}` } })
