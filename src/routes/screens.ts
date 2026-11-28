@@ -1,8 +1,8 @@
 import type { Context, Hono } from 'hono'
 import { assertScreenAccess, loadScreen, requireAuth, requireOwner, requireUser, requireSuper, scopedBusinessId } from '../access.js'
-import { normalizeCode } from '../crypto.js'
+import { hashPassword, normalizeCode } from '../crypto.js'
 import { guardScreenPassword } from '../lockout.js'
-import { originOf, type AppVars, type Deps } from '../deps.js'
+import { imageUrl, originOf, type AppVars, type Deps } from '../deps.js'
 import { HttpError } from '../http.js'
 import { publishRemoved, publishScreenById } from '../publish.js'
 import { screenJson } from '../present.js'
@@ -100,6 +100,70 @@ export function registerScreens(app: Hono<{ Variables: AppVars }>, deps: Deps): 
     const updated = await deps.db.get<ScreenRow>('SELECT * FROM screens WHERE id = ?', [screen.id])
     if (!updated) throw new HttpError(404, 'Screen not found', 'NOT_FOUND')
     return c.json({ screen: await withMenuName(deps, updated) })
+  })
+
+  app.get('/api/screens/:id/pages', async (c) => {
+    const screen = await assertScreenAccess(deps.db, c.get('auth'), c.req.param('id'))
+    const origin = originOf(c, deps.config)
+    const rows = await deps.db.all<MenuImageRow & { place_order: number }>(
+      `SELECT i.*, p.sort_order AS place_order
+       FROM screen_images p
+       JOIN menu_images i ON i.id = p.image_id
+       WHERE p.screen_id = ?
+       ORDER BY p.sort_order ASC, i.created_at ASC`,
+      [screen.id],
+    )
+    return c.json({
+      pages: rows.map((image) => ({
+        id: image.id,
+        url: imageUrl(origin, image.storage_key, deps.config),
+        sortOrder: image.place_order,
+      })),
+    })
+  })
+
+  app.put('/api/screens/:id/pages/order', async (c) => {
+    const screen = await assertScreenAccess(deps.db, c.get('auth'), c.req.param('id'))
+    const body = await readJson(c)
+    const ids = body.ids
+    if (!Array.isArray(ids) || ids.some((id) => typeof id !== 'string')) {
+      throw new HttpError(400, 'ids must be a list of strings', 'BAD_FIELD')
+    }
+    const existing = await deps.db.all<{ image_id: string }>('SELECT image_id FROM screen_images WHERE screen_id = ?', [screen.id])
+    const current = new Set(existing.map((row) => row.image_id))
+    if (ids.length !== current.size || new Set(ids).size !== ids.length || ids.some((id) => !current.has(id as string))) {
+      throw new HttpError(400, 'ids must list every page once', 'BAD_ORDER')
+    }
+    for (let index = 0; index < ids.length; index += 1) {
+      await deps.db.run('UPDATE screen_images SET sort_order = ? WHERE screen_id = ? AND image_id = ?', [
+        index,
+        screen.id,
+        ids[index],
+      ])
+    }
+    const now = new Date().toISOString()
+    await deps.db.run('UPDATE screens SET updated_at = ? WHERE id = ?', [now, screen.id])
+    await publishScreenById(deps, screen.id, originOf(c, deps.config))
+    return c.json({ ok: true })
+  })
+
+  app.post('/api/screens/:id/password', async (c) => {
+    const auth = c.get('auth')
+    const screen = await assertScreenAccess(deps.db, c.get('auth'), c.req.param('id'))
+    if (!auth || auth.typ !== 'user') throw new HttpError(403, 'The business account sets the screen password', 'FORBIDDEN')
+    if (auth.role === 'BRANCH_MANAGER' && auth.branchId !== screen.branch_id) {
+      throw new HttpError(403, 'You can update screens only in your branch', 'FORBIDDEN')
+    }
+    const body = await readJson(c)
+    const password = typeof body.password === 'string' ? body.password.trim() : ''
+    if (!/^\d{4}$/.test(password)) throw new HttpError(400, 'Screen password must be 4 digits', 'BAD_SCREEN_PASSWORD')
+    const now = new Date().toISOString()
+    await deps.db.run('UPDATE screens SET password_hash = ?, updated_at = ? WHERE id = ?', [
+      await hashPassword(password, deps.config.jwtSecret),
+      now,
+      screen.id,
+    ])
+    return c.json({ ok: true })
   })
 
   app.patch('/api/screens/:id', async (c) => {

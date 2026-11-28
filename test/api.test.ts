@@ -647,6 +647,152 @@ describe('vitrin api', () => {
     expect(body.screen.branchId).toBe(branch.branch.id)
   })
 
+  test('a screen page order and password stay on that screen', async () => {
+    const app = makeApp()
+    const boot = (await (await app.request('/api/player/bootstrap', { method: 'POST' })).json()) as {
+      publicId: string
+      password: string
+      manifestUrl: string
+    }
+    const signup = await app.request('/api/auth/signup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'order@cafe.test', password: 'password1', name: 'Owner', businessName: 'Order' }),
+    })
+    const cafe = (await signup.json()) as { token: string }
+    const headers = { authorization: `Bearer ${cafe.token}`, 'content-type': 'application/json' }
+    const branch = (await (
+      await app.request('/api/branches', { method: 'POST', headers, body: JSON.stringify({ name: 'Salon' }) })
+    ).json()) as { branch: { id: string } }
+    const claimed = await app.request('/api/screens/claim', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ publicId: boot.publicId, password: boot.password, name: 'TV1', branchId: branch.branch.id }),
+    })
+    const screen = ((await claimed.json()) as { screen: { id: string } }).screen
+    const menu = (await (
+      await app.request('/api/menus', { method: 'POST', headers, body: JSON.stringify({ name: 'Boards', mode: 'IMAGES' }) })
+    ).json()) as { menu: { id: string } }
+    const upload = async (name: string) => {
+      const form = new FormData()
+      form.set('file', new File([PNG], name, { type: 'image/png' }))
+      const response = await app.request(`/api/menus/${menu.menu.id}/images`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${cafe.token}` },
+        body: form,
+      })
+      return ((await response.json()) as { image: { id: string } }).image.id
+    }
+    const first = await upload('a.png')
+    const second = await upload('b.png')
+    const placed = await app.request(`/api/menus/${menu.menu.id}/placements`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({
+        branchId: branch.branch.id,
+        pages: [
+          { imageId: first, screenIds: [screen.id] },
+          { imageId: second, screenIds: [screen.id] },
+        ],
+      }),
+    })
+    expect(placed.status).toBe(200)
+    const ordered = await app.request(`/api/screens/${screen.id}/pages/order`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ ids: [second, first] }),
+    })
+    expect(ordered.status).toBe(200)
+    const pages = (await (await app.request(`/api/screens/${screen.id}/pages`, { headers })).json()) as {
+      pages: Array<{ id: string }>
+    }
+    expect(pages.pages.map((page) => page.id)).toEqual([second, first])
+    const manifest = (await (await app.request(new URL(boot.manifestUrl).pathname)).json()) as {
+      menu: { images: Array<{ id: string }> }
+    }
+    expect(manifest.menu.images.map((image) => image.id)).toEqual([second, first])
+    const secret = await app.request(`/api/screens/${screen.id}/password`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ password: '1357' }),
+    })
+    expect(secret.status).toBe(200)
+    const oldLogin = await app.request('/api/screen-auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ publicId: boot.publicId, password: boot.password }),
+    })
+    expect(oldLogin.status).toBe(401)
+    const nextLogin = await app.request('/api/screen-auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ publicId: boot.publicId, password: '1357' }),
+    })
+    expect(nextLogin.status).toBe(200)
+  })
+
+  test('deleting a menu clears its pages and updates the TV', async () => {
+    const notes: string[] = []
+    const app = createApp({
+      db: openNodeDb(':memory:'),
+      media: new MemoryMedia(),
+      config: testConfig(),
+      notify: async (publicId) => {
+        notes.push(publicId)
+      },
+    })
+    const boot = (await (await app.request('/api/player/bootstrap', { method: 'POST' })).json()) as {
+      publicId: string
+      password: string
+      manifestUrl: string
+    }
+    const signup = await app.request('/api/auth/signup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'drop@cafe.test', password: 'password1', name: 'Owner', businessName: 'Drop' }),
+    })
+    const cafe = (await signup.json()) as { token: string }
+    const headers = { authorization: `Bearer ${cafe.token}`, 'content-type': 'application/json' }
+    const branch = (await (
+      await app.request('/api/branches', { method: 'POST', headers, body: JSON.stringify({ name: 'Salon' }) })
+    ).json()) as { branch: { id: string } }
+    const claimed = await app.request('/api/screens/claim', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ publicId: boot.publicId, password: boot.password, name: 'TV1', branchId: branch.branch.id }),
+    })
+    const screen = ((await claimed.json()) as { screen: { id: string; menuId: string } }).screen
+    const form = new FormData()
+    form.set('file', new File([PNG], 'page.png', { type: 'image/png' }))
+    const uploaded = await app.request(`/api/menus/${screen.menuId}/images`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${cafe.token}` },
+      body: form,
+    })
+    const imageId = ((await uploaded.json()) as { image: { id: string } }).image.id
+    await app.request(`/api/menus/${screen.menuId}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ mode: 'IMAGES' }),
+    })
+    await app.request(`/api/menus/${screen.menuId}/placements`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ pages: [{ imageId, screenIds: [screen.id] }] }),
+    })
+    notes.length = 0
+    const removed = await app.request(`/api/menus/${screen.menuId}`, {
+      method: 'DELETE',
+      headers: { authorization: `Bearer ${cafe.token}` },
+    })
+    expect(removed.status).toBe(200)
+    expect(notes).toContain(boot.publicId)
+    const manifest = (await (await app.request(new URL(boot.manifestUrl).pathname)).json()) as { menu: unknown }
+    expect(manifest.menu).toBeNull()
+    const gone = await app.request(`/api/menus/${screen.menuId}`, { headers: { authorization: `Bearer ${cafe.token}` } })
+    expect(gone.status).toBe(404)
+  })
+
   test('publishing notifies the screen hub', async () => {
     const notes: string[] = []
     const app = createApp({

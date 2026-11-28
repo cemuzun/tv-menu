@@ -3,29 +3,59 @@ import { api, type Account, type Branch, type Menu, type Screen } from '../api'
 import type { Lang } from '../i18n'
 import { Banner, explain, formatSeen } from '../ui'
 
+type View = 'business' | 'branch' | 'screen'
+type PageThumb = { id: string; url: string; sortOrder: number }
+type BusinessInfo = { id: string; name: string; active: boolean; ownerEmail: string | null }
+type Person = { id: string; name: string; email: string; role: string }
+
+export function homePath(me: Account, businessId?: string): string {
+  return me.role === 'SUPER_ADMIN' && businessId ? `/app/businesses/${businessId}` : '/app'
+}
+
+export function branchPath(me: Account, branchId: string, businessId?: string): string {
+  return `${homePath(me, businessId)}/branches/${branchId}`
+}
+
+export function screenPath(me: Account, branchId: string, screenId: string, businessId?: string): string {
+  return `${branchPath(me, branchId, businessId)}/screens/${screenId}`
+}
+
 export function Dashboard({
   me,
   t,
   lang,
   go,
   businessId,
+  view = 'business',
+  branchId,
+  screenId,
 }: {
   me: Account
   t: (key: string) => string
   lang: Lang
   go: (to: string) => void
   businessId?: string
+  view?: View
+  branchId?: string
+  screenId?: string
 }) {
   const [screens, setScreens] = useState<Screen[]>([])
   const [menus, setMenus] = useState<Menu[]>([])
   const [branches, setBranches] = useState<Branch[]>([])
+  const [pages, setPages] = useState<PageThumb[]>([])
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
-  const [menuName, setMenuName] = useState('')
-  const [business, setBusiness] = useState<{ id: string; name: string; active: boolean; ownerEmail: string | null } | null>(null)
-  const [users, setUsers] = useState<Array<{ id: string; name: string; email: string; role: string }>>([])
+  const [business, setBusiness] = useState<BusinessInfo | null>(null)
+  const [users, setUsers] = useState<Person[]>([])
   const owner = me.role === 'OWNER' || (me.role === 'SUPER_ADMIN' && Boolean(businessId))
   const canAdd = owner || me.role === 'BRANCH_MANAGER'
+  const base = homePath(me, businessId)
+  const here = view === 'screen' && branchId && screenId
+    ? screenPath(me, branchId, screenId, businessId)
+    : view === 'branch' && branchId
+      ? branchPath(me, branchId, businessId)
+      : base
+
   function q(path: string): string {
     if (!businessId) return path
     const join = path.includes('?') ? '&' : '?'
@@ -33,6 +63,13 @@ export function Dashboard({
   }
   function bodyOf(data: Record<string, unknown>): string {
     return JSON.stringify(businessId ? { ...data, businessId } : data)
+  }
+  function uploadTo(menuId: string, forBranch?: string): string {
+    const params = new URLSearchParams()
+    params.set('focus', 'pages')
+    if (forBranch) params.set('branch', forBranch)
+    params.set('from', forBranch ? branchPath(me, forBranch, businessId) : here)
+    return `/app/menus/${menuId}?${params}`
   }
 
   async function load(): Promise<void> {
@@ -47,12 +84,17 @@ export function Dashboard({
     setBranches(branchBody.branches)
     if (me.role === 'SUPER_ADMIN' && businessId) {
       const [businessBody, userBody] = await Promise.all([
-        api<{ businesses: Array<{ id: string; name: string; active: boolean; ownerEmail: string | null }> }>('/api/businesses'),
-        api<{ users: Array<{ id: string; name: string; email: string; role: string }> }>(`/api/businesses/${businessId}/users`),
+        api<{ businesses: BusinessInfo[] }>('/api/businesses'),
+        api<{ users: Person[] }>(`/api/businesses/${businessId}/users`),
       ])
       setBusiness(businessBody.businesses.find((row) => row.id === businessId) ?? null)
       setUsers(userBody.users)
     }
+  }
+
+  async function loadPages(id: string): Promise<void> {
+    const body = await api<{ pages: PageThumb[] }>(`/api/screens/${id}/pages`)
+    setPages(body.pages)
   }
 
   useEffect(() => {
@@ -67,164 +109,22 @@ export function Dashboard({
     return () => window.clearInterval(timer)
   }, [businessId])
 
+  const activeScreen = screens.find((screen) => screen.id === screenId)
   useEffect(() => {
-    const ids = screens.map((screen) => screen.publicId).join(',')
-    if (!ids) return
-    const sockets: WebSocket[] = []
-    const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
-    for (const screen of screens) {
-      const socket = new WebSocket(`${proto}//${window.location.host}/api/live/${screen.publicId}?role=panel`)
-      socket.onmessage = () => {
-        void load().catch(() => undefined)
-      }
-      sockets.push(socket)
-    }
-    return () => {
-      for (const socket of sockets) socket.close()
-    }
-  }, [screens.map((screen) => screen.publicId).join(',')])
+    if (!activeScreen) return
+    void loadPages(activeScreen.id).catch((caught: unknown) => setError(explain(t, caught)))
+  }, [activeScreen?.id, activeScreen?.menuId])
 
-  async function claim(event: FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault()
-    setError(null)
-    setNotice(null)
-    const formEl = event.currentTarget
-    const form = new FormData(formEl)
-    try {
-      await api(q('/api/screens/claim'), {
-        method: 'POST',
-        body: bodyOf({
-          publicId: String(form.get('publicId') || ''),
-          password: String(form.get('password') || ''),
-          name: String(form.get('name') || ''),
-          branchId: String(form.get('branchId') || me.branchId || ''),
-        }),
-      })
-      formEl.reset()
-      setNotice(t('screenAdded'))
-      await load()
-    } catch (caught) {
-      setError(explain(t, caught))
-    }
-  }
+  const title = business?.name || me.businessName || t('myBusiness')
+  const branch = branches.find((row) => row.id === branchId)
+  const crumbs = [
+    me.role === 'SUPER_ADMIN' ? { label: t('businesses'), href: '/app/businesses' } : null,
+    { label: title, href: base },
+    branch ? { label: branch.name, href: branchPath(me, branch.id, businessId) } : null,
+    activeScreen && view === 'screen' ? { label: activeScreen.name, href: here } : null,
+  ].filter((crumb): crumb is { label: string; href: string } => Boolean(crumb))
 
-  async function assign(screen: Screen, menuId: string): Promise<void> {
-    setError(null)
-    try {
-      await api(`/api/screens/${screen.id}`, {
-        method: 'PATCH',
-        body: JSON.stringify({ menuId: menuId || null }),
-      })
-      await load()
-    } catch (caught) {
-      setError(explain(t, caught))
-    }
-  }
-
-  async function move(screen: Screen, branchId: string): Promise<void> {
-    setError(null)
-    try {
-      await api(`/api/screens/${screen.id}`, { method: 'PATCH', body: JSON.stringify({ branchId }) })
-      await load()
-    } catch (caught) {
-      setError(explain(t, caught))
-    }
-  }
-
-  async function setIntervalSec(screen: Screen, value: string): Promise<void> {
-    const seconds = Number(value)
-    if (!Number.isInteger(seconds) || seconds < 3 || seconds > 300) return
-    setError(null)
-    try {
-      await api(`/api/screens/${screen.id}`, { method: 'PATCH', body: JSON.stringify({ slideshowIntervalSec: seconds }) })
-      await load()
-    } catch (caught) {
-      setError(explain(t, caught))
-    }
-  }
-
-  async function remove(screen: Screen): Promise<void> {
-    if (!window.confirm(t('removeConfirm'))) return
-    await api(`/api/screens/${screen.id}`, { method: 'DELETE' })
-    await load()
-  }
-
-  async function createMenu(event: FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault()
-    if (!menuName.trim()) return
-    const body = await api<{ menu: Menu }>(q('/api/menus'), {
-      method: 'POST',
-      body: bodyOf({ name: menuName.trim(), mode: 'TEMPLATE' }),
-    })
-    setMenuName('')
-    go(menuTo(body.menu.id))
-  }
-
-  async function createBranch(event: FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault()
-    const formEl = event.currentTarget
-    const form = new FormData(formEl)
-    setError(null)
-    try {
-      await api(q('/api/branches'), {
-        method: 'POST',
-        body: bodyOf({ name: String(form.get('name') || ''), address: String(form.get('address') || '') }),
-      })
-      formEl.reset()
-      await load()
-    } catch (caught) {
-      setError(explain(t, caught))
-    }
-  }
-
-  async function renameBranch(branch: Branch, event: FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault()
-    const form = new FormData(event.currentTarget)
-    setError(null)
-    try {
-      await api(q(`/api/branches/${branch.id}`), {
-        method: 'PATCH',
-        body: bodyOf({ name: String(form.get('name') || branch.name), address: String(form.get('address') || '') }),
-      })
-      await load()
-    } catch (caught) {
-      setError(explain(t, caught))
-    }
-  }
-
-  async function deleteBranch(branch: Branch): Promise<void> {
-    setError(null)
-    try {
-      await api(q(`/api/branches/${branch.id}`), { method: 'DELETE' })
-      await load()
-    } catch (caught) {
-      setError(explain(t, caught))
-    }
-  }
-
-  async function assignBranch(branchId: string, menuId: string): Promise<void> {
-    if (!menuId) return
-    setError(null)
-    try {
-      await api(q(`/api/branches/${branchId}/assign`), { method: 'POST', body: bodyOf({ menuId }) })
-      await load()
-    } catch (caught) {
-      setError(explain(t, caught))
-    }
-  }
-
-  async function assignAll(menuId: string): Promise<void> {
-    if (!menuId) return
-    setError(null)
-    try {
-      await api(q('/api/branches/assign-all'), { method: 'POST', body: bodyOf({ menuId }) })
-      await load()
-    } catch (caught) {
-      setError(explain(t, caught))
-    }
-  }
-
-  async function openUpload(branchId?: string): Promise<void> {
+  async function openUpload(forBranch?: string): Promise<void> {
     setError(null)
     try {
       const existing = menus.find((menu) => menu.mode === 'IMAGES')
@@ -236,81 +136,161 @@ export function Dashboard({
         })
         menuId = created.menu.id
       }
-      go(menuTo(menuId, branchId))
+      go(uploadTo(menuId, forBranch))
     } catch (caught) {
       setError(explain(t, caught))
     }
   }
-
-  async function addManager(branch: Branch, event: FormEvent<HTMLFormElement>): Promise<void> {
-    event.preventDefault()
-    const formEl = event.currentTarget
-    const form = new FormData(formEl)
-    setError(null)
-    try {
-      await api(q(`/api/branches/${branch.id}/managers`), {
-        method: 'POST',
-        body: bodyOf({
-          name: String(form.get('name') || ''),
-          email: String(form.get('email') || ''),
-          password: String(form.get('password') || ''),
-        }),
-      })
-      formEl.reset()
-      setNotice(t('manager'))
-    } catch (caught) {
-      setError(explain(t, caught))
-    }
-  }
-
-  function menuTo(menuId: string, branchId?: string): string {
-    const params = new URLSearchParams()
-    if (branchId) params.set('branch', branchId)
-    if (businessId) params.set('from', `/app/businesses/${businessId}`)
-    const query = params.toString()
-    return query ? `/app/menus/${menuId}?${query}` : `/app/menus/${menuId}`
-  }
-
-  const loose = screens.filter((screen) => !branches.some((branch) => branch.id === screen.branchId))
 
   return (
     <main className="wrap">
-      <div className="row" style={{ justifyContent: 'space-between' }}>
-        <div>
-          <h1>{business?.name || me.businessName || t('dashboard')}</h1>
-          <p className="muted">
-            {(business ? business.active : me.businessActive) === false ? t('paused') : t('active')}
-            {business?.ownerEmail ? ` · ${business.ownerEmail}` : ''}
-          </p>
-        </div>
-        <div className="row">
-          {owner ? (
-            <button type="button" onClick={() => void openUpload()}>
-              {t('uploadMenu')}
-            </button>
-          ) : null}
-          {businessId ? (
-            <button type="button" className="secondary" onClick={() => go('/app/businesses')}>
-              {t('back')}
-            </button>
-          ) : null}
-          <a className="btn secondary" href="/play/" target="_blank" rel="noreferrer">
-            {t('openPlayer')}
-          </a>
-        </div>
-      </div>
+      <Crumbs crumbs={crumbs} go={go} />
       <Banner message={error} />
       {notice ? <div className="banner ok">{notice}</div> : null}
-      {me.role === 'SUPER_ADMIN' && !businessId ? (
-        <p>
-          <button type="button" onClick={() => go('/app/businesses')}>
-            {t('businesses')}
-          </button>
-        </p>
+      {view === 'business' ? (
+        <BusinessView
+          me={me}
+          t={t}
+          go={go}
+          owner={owner}
+          title={title}
+          business={business}
+          branches={branches}
+          screens={screens}
+          menus={menus}
+          users={users}
+          businessId={businessId}
+          q={q}
+          bodyOf={bodyOf}
+          reload={load}
+          setError={setError}
+          openUpload={openUpload}
+        />
       ) : null}
+      {view === 'branch' && branch ? (
+        <BranchView
+          me={me}
+          t={t}
+          lang={lang}
+          go={go}
+          owner={owner}
+          canAdd={canAdd}
+          branch={branch}
+          screens={screens.filter((screen) => screen.branchId === branch.id)}
+          menus={menus}
+          branches={branches}
+          businessId={businessId}
+          q={q}
+          bodyOf={bodyOf}
+          reload={load}
+          setError={setError}
+          setNotice={setNotice}
+          openUpload={() => void openUpload(branch.id)}
+        />
+      ) : null}
+      {view === 'branch' && !branch && branches.length > 0 ? <p className="muted">{t('noBranch')}</p> : null}
+      {view === 'screen' && activeScreen && branch ? (
+        <ScreenView
+          t={t}
+          lang={lang}
+          go={go}
+          owner={owner}
+          screen={activeScreen}
+          pages={pages}
+          menus={menus}
+          branches={branches}
+          back={branchPath(me, branch.id, businessId)}
+          onPages={setPages}
+          reload={async () => {
+            await load()
+            await loadPages(activeScreen.id)
+          }}
+          setError={setError}
+          setNotice={setNotice}
+          editPages={() => {
+            if (activeScreen.menuId) go(uploadTo(activeScreen.menuId, branch.id))
+            else void openUpload(branch.id)
+          }}
+        />
+      ) : null}
+    </main>
+  )
+}
+
+function Crumbs({ crumbs, go }: { crumbs: Array<{ label: string; href: string }>; go: (to: string) => void }) {
+  return (
+    <nav className="crumbs" aria-label="breadcrumb">
+      {crumbs.map((crumb, index) => (
+        <span key={crumb.href} className="crumbs-item">
+          {index > 0 ? <span aria-hidden="true"> / </span> : null}
+          {index === crumbs.length - 1 ? (
+            <span>{crumb.label}</span>
+          ) : (
+            <a
+              href={crumb.href}
+              onClick={(event) => {
+                event.preventDefault()
+                go(crumb.href)
+              }}
+            >
+              {crumb.label}
+            </a>
+          )}
+        </span>
+      ))}
+    </nav>
+  )
+}
+
+function BusinessView({
+  me,
+  t,
+  go,
+  owner,
+  title,
+  business,
+  branches,
+  screens,
+  menus,
+  users,
+  businessId,
+  q,
+  bodyOf,
+  reload,
+  setError,
+  openUpload,
+}: {
+  me: Account
+  t: (key: string) => string
+  go: (to: string) => void
+  owner: boolean
+  title: string
+  business: BusinessInfo | null
+  branches: Branch[]
+  screens: Screen[]
+  menus: Menu[]
+  users: Person[]
+  businessId?: string
+  q: (path: string) => string
+  bodyOf: (data: Record<string, unknown>) => string
+  reload: () => Promise<void>
+  setError: (value: string | null) => void
+  openUpload: (branchId?: string) => Promise<void>
+}) {
+  const active = business ? business.active : me.businessActive !== false
+  const loose = screens.filter((screen) => !branches.some((branch) => branch.id === screen.branchId))
+  return (
+    <>
+      <div>
+        <h1>{title}</h1>
+        <p className="muted">
+          {active ? t('active') : t('paused')}
+          {business?.ownerEmail ? ` · ${business.ownerEmail}` : ''}
+        </p>
+      </div>
       {me.role === 'SUPER_ADMIN' && business ? (
         <form
-          className="card row"
+          className="card grid"
           onSubmit={(event) => {
             event.preventDefault()
             const form = new FormData(event.currentTarget)
@@ -319,329 +299,613 @@ export function Dashboard({
               method: 'PATCH',
               body: JSON.stringify({ name: String(form.get('name') || business.name) }),
             })
-              .then(() => load())
+              .then(() => reload())
               .catch((caught: unknown) => setError(explain(t, caught)))
           }}
         >
-          <input name="name" defaultValue={business.name} aria-label={t('businessName')} required />
-          <button type="submit">{t('renameBusiness')}</button>
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => {
-              void api(`/api/businesses/${business.id}`, {
-                method: 'PATCH',
-                body: JSON.stringify({ active: !business.active }),
-              })
-                .then(() => load())
-                .catch((caught: unknown) => setError(explain(t, caught)))
-            }}
-          >
-            {business.active ? t('disable') : t('enable')}
-          </button>
+          <h2>{t('businessSettings')}</h2>
+          <label>
+            {t('businessName')}
+            <input name="name" defaultValue={business.name} required />
+          </label>
+          <div className="row">
+            <button type="submit" className="block">{t('renameBusiness')}</button>
+            <button
+              type="button"
+              className="secondary"
+              onClick={() => {
+                void api(`/api/businesses/${business.id}`, {
+                  method: 'PATCH',
+                  body: JSON.stringify({ active: !business.active }),
+                })
+                  .then(() => reload())
+                  .catch((caught: unknown) => setError(explain(t, caught)))
+              }}
+            >
+              {business.active ? t('disable') : t('enable')}
+            </button>
+          </div>
         </form>
       ) : null}
-
-      {canAdd ? (
-        <form className="card claim-card grid" onSubmit={(event) => void claim(event)}>
-          <h2>{t('addScreen')}</h2>
-          <p className="muted">{t('addScreenHelp')}</p>
-          {branches.length === 0 ? <p className="banner">{t('noBranch')}</p> : null}
-          <div className="grid two">
-            <label>
-              {t('screenId')}
-              <input name="publicId" data-testid="claim-id" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} required />
-            </label>
-            <label>
-              {t('screenPassword')}
-              <input name="password" data-testid="claim-password" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} required />
-            </label>
-          </div>
-          <div className="grid two">
-            <label>
-              {t('screenName')}
-              <input name="name" data-testid="claim-name" required placeholder="Kasa üstü" />
-            </label>
-            <label>
-              {t('branch')}
-              <select name="branchId" data-testid="claim-branch" required defaultValue={me.branchId || ''}>
-                <option value="">{t('pickBranch')}</option>
-                {branches.map((branch) => (
-                  <option key={branch.id} value={branch.id}>
-                    {branch.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-          <button type="submit" disabled={branches.length === 0}>
-            {t('addScreen')}
-          </button>
-        </form>
-      ) : null}
-
+      <section className="grid">
+        <h2>{t('branches')}</h2>
+        {branches.length === 0 ? <p className="muted">{t('noBranch')}</p> : null}
+        {branches.map((branch) => {
+          const count = screens.filter((screen) => screen.branchId === branch.id).length
+          return (
+            <button
+              key={branch.id}
+              type="button"
+              className="step"
+              onClick={() => go(branchPath(me, branch.id, businessId))}
+            >
+              <strong>{branch.name}</strong>
+              <span className="meta">
+                {branch.address ? `${branch.address} · ` : ''}
+                {count} {t('screensCount')} · {branch.onlineCount} {t('onlineOf')}
+              </span>
+              <span className="go">{t('openBranch')}</span>
+            </button>
+          )
+        })}
+      </section>
       {owner ? (
-        <form className="card grid" onSubmit={(event) => void createBranch(event)}>
+        <form
+          className="card grid"
+          onSubmit={(event) => {
+            event.preventDefault()
+            const formEl = event.currentTarget
+            const form = new FormData(formEl)
+            setError(null)
+            void api(q('/api/branches'), {
+              method: 'POST',
+              body: bodyOf({ name: String(form.get('name') || ''), address: String(form.get('address') || '') }),
+            })
+              .then(() => {
+                formEl.reset()
+                return reload()
+              })
+              .catch((caught: unknown) => setError(explain(t, caught)))
+          }}
+        >
           <h2>{t('addBranch')}</h2>
           <p className="muted">{t('branchHelp')}</p>
-          <div className="grid two">
-            <label>
-              {t('branchName')}
-              <input name="name" required />
-            </label>
-            <label>
-              {t('address')}
-              <input name="address" />
-            </label>
-          </div>
-          <button type="submit">{t('addBranch')}</button>
+          <label>
+            {t('branchName')}
+            <input name="name" required />
+          </label>
+          <label>
+            {t('address')}
+            <input name="address" />
+          </label>
+          <button type="submit" className="block">{t('addBranch')}</button>
         </form>
       ) : null}
-
       {owner && menus.length > 0 ? (
         <label className="card">
           {t('assignAll')}
-          <select defaultValue="" onChange={(event) => void assignAll(event.target.value)}>
+          <select defaultValue="" onChange={(event) => {
+            const menuId = event.target.value
+            if (!menuId) return
+            setError(null)
+            void api(q('/api/branches/assign-all'), { method: 'POST', body: bodyOf({ menuId }) })
+              .then(() => reload())
+              .catch((caught: unknown) => setError(explain(t, caught)))
+          }}>
             <option value="">{t('none')}</option>
             {menus.map((menu) => (
-              <option key={menu.id} value={menu.id}>
-                {menu.name}
-              </option>
+              <option key={menu.id} value={menu.id}>{menu.name}</option>
             ))}
           </select>
         </label>
       ) : null}
-
-      {branches.map((branch) => {
-        const group = screens.filter((screen) => screen.branchId === branch.id)
-        return (
-          <section className="grid" key={branch.id}>
-            <div className="branch-head">
-              <div>
-                <h2>{branch.name}</h2>
-                <p className="muted">
-                  {branch.address ? `${branch.address} · ` : ''}
-                  {branch.onlineCount} {t('onlineOf')} · {branch.offlineCount} {t('offlineOf')}
-                </p>
-              </div>
-              <div className="row">
-                <button type="button" onClick={() => void openUpload(branch.id)}>
-                  {t('uploadMenu')}
-                </button>
-              </div>
-              <label>
-                {t('assignBranch')}
-                <select defaultValue="" onChange={(event) => void assignBranch(branch.id, event.target.value)}>
-                  <option value="">{t('none')}</option>
-                  {menus.map((menu) => (
-                    <option key={menu.id} value={menu.id}>
-                      {menu.name}
-                    </option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            {owner ? (
-              <form className="card grid" onSubmit={(event) => void renameBranch(branch, event)}>
-                <div className="grid two">
-                  <input name="name" defaultValue={branch.name} aria-label={t('branchName')} required />
-                  <input name="address" defaultValue={branch.address} aria-label={t('address')} />
-                </div>
-                <div className="row">
-                  <button type="submit">{t('save')}</button>
-                  <button type="button" className="danger" onClick={() => void deleteBranch(branch)}>
-                    {t('deleteBranch')}
-                  </button>
-                </div>
-              </form>
-            ) : null}
-            {owner ? (
-              <form className="card grid" onSubmit={(event) => void addManager(branch, event)}>
-                <h2>{t('manager')}</h2>
-                <p className="muted">{t('managerHelp')}</p>
-                <div className="grid two">
-                  <input name="name" placeholder={t('name')} required />
-                  <input name="email" type="email" placeholder={t('email')} required />
-                </div>
-                <input name="password" type="text" placeholder={t('password')} minLength={8} required />
-                <button type="submit">{t('manager')}</button>
-              </form>
-            ) : null}
-            <ScreenGrid
-              screens={group}
-              menus={menus}
-              branches={branches}
-              owner={owner}
-              t={t}
-              lang={lang}
-              openMenu={(screen) => {
-                if (screen.menuId) go(menuTo(screen.menuId, screen.branchId ?? undefined))
-              }}
-              assign={assign}
-              move={move}
-              setIntervalSec={setIntervalSec}
-              remove={remove}
-            />
-          </section>
-        )
-      })}
-
       {loose.length > 0 ? (
         <section className="grid">
-          <h2>{t('noBranch')}</h2>
-          <ScreenGrid
-            screens={loose}
-            menus={menus}
-            branches={branches}
-            owner={owner}
-            t={t}
-            lang={lang}
-            openMenu={(screen) => {
-              if (screen.menuId) go(menuTo(screen.menuId, screen.branchId ?? undefined))
-            }}
-            assign={assign}
-            move={move}
-            setIntervalSec={setIntervalSec}
-            remove={remove}
-          />
+          <h2>{t('looseScreens')}</h2>
+          {loose.map((screen) => (
+            <article className="card" key={screen.id}>
+              <strong>{screen.name}</strong>
+              <div className="id">{screen.publicId}</div>
+              {owner ? (
+                <label>
+                  {t('moveBranch')}
+                  <select
+                    value={screen.branchId ?? ''}
+                    onChange={(event) => {
+                      void api(`/api/screens/${screen.id}`, {
+                        method: 'PATCH',
+                        body: JSON.stringify({ branchId: event.target.value }),
+                      }).then(() => reload()).catch((caught: unknown) => setError(explain(t, caught)))
+                    }}
+                  >
+                    <option value="">{t('pickBranch')}</option>
+                    {branches.map((row) => (
+                      <option key={row.id} value={row.id}>{row.name}</option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
+            </article>
+          ))}
         </section>
       ) : null}
-
       {me.role === 'SUPER_ADMIN' && users.length > 0 ? (
         <section className="grid">
           <h2>{t('users')}</h2>
-          <div className="card" style={{ overflowX: 'auto' }}>
-            <table>
-              <tbody>
-                {users.map((user) => (
-                  <tr key={user.id}>
-                    <td>{user.name}</td>
-                    <td>{user.email}</td>
-                    <td>{user.role}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+          <div className="card">
+            {users.map((user) => (
+              <div className="row" key={user.id} style={{ justifyContent: 'space-between' }}>
+                <span>{user.name}</span>
+                <span className="meta">{user.email} · {user.role}</span>
+              </div>
+            ))}
           </div>
         </section>
       ) : null}
-
       <section className="grid">
         <h2>{t('menus')}</h2>
-        {canAdd ? (
-          <form className="row" onSubmit={(event) => void createMenu(event)}>
-            <input
-              value={menuName}
-              onChange={(event) => setMenuName(event.target.value)}
-              placeholder={t('menuName')}
-              aria-label={t('menuName')}
-            />
-            <button type="submit">{t('newMenu')}</button>
-          </form>
+        {owner ? (
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              const name = window.prompt(t('menuName'))
+              if (!name?.trim()) return
+              void api<{ menu: Menu }>(q('/api/menus'), {
+                method: 'POST',
+                body: bodyOf({ name: name.trim(), mode: 'TEMPLATE' }),
+              })
+                .then((body) => go(`/app/menus/${body.menu.id}?from=${encodeURIComponent(homePath(me, businessId))}`))
+                .catch((caught: unknown) => setError(explain(t, caught)))
+            }}
+          >
+            {t('newMenu')}
+          </button>
         ) : null}
         {menus.length === 0 ? <p className="muted">{t('noMenus')}</p> : null}
-        <div className="grid two">
-          {menus.map((menu) => (
-            <article className="card menu-card" key={menu.id}>
-              <h2>{menu.name}</h2>
-              <div className="meta">{menu.mode === 'IMAGES' ? t('modeImages') : t('modeTemplate')}</div>
-              <button type="button" onClick={() => go(menuTo(menu.id))}>
+        {menus.map((menu) => (
+          <article className="card menu-card" key={menu.id}>
+            <h2>{menu.name}</h2>
+            <div className="meta">{menu.mode === 'IMAGES' ? t('menuTypeImages') : t('menuTypeTemplate')}</div>
+            <div className="row">
+              <button type="button" onClick={() => go(`/app/menus/${menu.id}?from=${encodeURIComponent(homePath(me, businessId))}`)}>
                 {t('editMenu')}
               </button>
-            </article>
-          ))}
-        </div>
+              <button
+                type="button"
+                className="danger"
+                onClick={() => {
+                  if (!window.confirm(t('deleteMenuConfirm'))) return
+                  setError(null)
+                  void api(`/api/menus/${menu.id}`, { method: 'DELETE' })
+                    .then(() => reload())
+                    .catch((caught: unknown) => setError(explain(t, caught)))
+                }}
+              >
+                {t('deleteMenu')}
+              </button>
+            </div>
+          </article>
+        ))}
+        <button type="button" className="block" onClick={() => void openUpload()}>
+          {t('uploadMenu')}
+        </button>
       </section>
-    </main>
+    </>
   )
 }
 
-function ScreenGrid({
-  screens,
-  menus,
-  branches,
-  owner,
+function BranchView({
+  me,
   t,
   lang,
-  openMenu,
-  assign,
-  move,
-  setIntervalSec,
-  remove,
+  go,
+  owner,
+  canAdd,
+  branch,
+  screens,
+  menus,
+  businessId,
+  q,
+  bodyOf,
+  reload,
+  setError,
+  setNotice,
+  openUpload,
 }: {
+  me: Account
+  t: (key: string) => string
+  lang: Lang
+  go: (to: string) => void
+  owner: boolean
+  canAdd: boolean
+  branch: Branch
   screens: Screen[]
   menus: Menu[]
   branches: Branch[]
-  owner: boolean
-  t: (key: string) => string
-  lang: Lang
-  openMenu: (screen: Screen) => void
-  assign: (screen: Screen, menuId: string) => Promise<void>
-  move: (screen: Screen, branchId: string) => Promise<void>
-  setIntervalSec: (screen: Screen, value: string) => Promise<void>
-  remove: (screen: Screen) => Promise<void>
+  businessId?: string
+  q: (path: string) => string
+  bodyOf: (data: Record<string, unknown>) => string
+  reload: () => Promise<void>
+  setError: (value: string | null) => void
+  setNotice: (value: string | null) => void
+  openUpload: () => void
 }) {
-  if (screens.length === 0) return <p className="muted">{t('noScreens')}</p>
   return (
-    <div className="grid two">
-      {screens.map((screen) => (
-        <article className="card screen-card" key={screen.id}>
-          <div className="row" style={{ justifyContent: 'space-between' }}>
-            <h2>{screen.name}</h2>
-            <span className={screen.online ? 'pill on' : 'pill'}>
-              <span className="dot" />
-              {screen.online ? t('online') : t('offline')}
+    <>
+      <div>
+        <h1>{branch.name}</h1>
+        <p className="muted">
+          {branch.address ? `${branch.address} · ` : ''}
+          {branch.onlineCount} {t('onlineOf')} · {branch.offlineCount} {t('offlineOf')}
+        </p>
+      </div>
+      <button type="button" className="block" onClick={openUpload}>{t('uploadMenu')}</button>
+      {menus.length > 0 ? (
+        <label className="card">
+          {t('assignBranch')}
+          <select defaultValue="" onChange={(event) => {
+            const menuId = event.target.value
+            if (!menuId) return
+            setError(null)
+            void api(q(`/api/branches/${branch.id}/assign`), { method: 'POST', body: bodyOf({ menuId }) })
+              .then(() => reload())
+              .catch((caught: unknown) => setError(explain(t, caught)))
+          }}>
+            <option value="">{t('none')}</option>
+            {menus.map((menu) => (
+              <option key={menu.id} value={menu.id}>{menu.name}</option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      <section className="grid">
+        <h2>{t('dashboard')}</h2>
+        {screens.length === 0 ? <p className="muted">{t('noScreens')}</p> : null}
+        {screens.map((screen) => (
+          <button
+            key={screen.id}
+            type="button"
+            className="step"
+            onClick={() => go(screenPath(me, branch.id, screen.id, businessId))}
+          >
+            <span className="row" style={{ justifyContent: 'space-between' }}>
+              <strong>{screen.name}</strong>
+              <span className={screen.online ? 'pill on' : 'pill'}>{screen.online ? t('online') : t('offline')}</span>
             </span>
-          </div>
-          <div className="id">{screen.publicId}</div>
-          <div className="meta">
-            {t('lastSeen')}: {formatSeen(screen.lastSeenAt, t('never'), lang)}
-          </div>
+            <span className="id">{screen.publicId}</span>
+            <span className="meta">{t('lastSeen')}: {formatSeen(screen.lastSeenAt, t('never'), lang)}</span>
+            <span className="go">{t('openScreen')}</span>
+          </button>
+        ))}
+      </section>
+      {canAdd ? (
+        <form
+          className="card grid"
+          onSubmit={(event) => {
+            event.preventDefault()
+            const formEl = event.currentTarget
+            const form = new FormData(formEl)
+            setError(null)
+            void api(q('/api/screens/claim'), {
+              method: 'POST',
+              body: bodyOf({
+                publicId: String(form.get('publicId') || ''),
+                password: String(form.get('password') || ''),
+                name: String(form.get('name') || ''),
+                branchId: branch.id,
+              }),
+            })
+              .then(() => {
+                formEl.reset()
+                setNotice(t('screenAdded'))
+                return reload()
+              })
+              .catch((caught: unknown) => setError(explain(t, caught)))
+          }}
+        >
+          <h2>{t('addScreen')}</h2>
+          <p className="muted">{t('addScreenHelp')}</p>
           <label>
-            {t('assign')}
-            <select value={screen.menuId ?? ''} onChange={(event) => void assign(screen, event.target.value)}>
-              <option value="">{t('none')}</option>
-              {menus.map((menu) => (
-                <option key={menu.id} value={menu.id}>
-                  {menu.name}
-                </option>
-              ))}
-            </select>
+            {t('screenId')}
+            <input name="publicId" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} required />
           </label>
           <label>
-            {t('slideshowScreen')}
-            <input
-              type="number"
-              min={3}
-              max={300}
-              defaultValue={screen.slideshowIntervalSec || 10}
-              onBlur={(event) => void setIntervalSec(screen, event.target.value)}
-            />
+            {t('screenPassword')}
+            <input name="password" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} required />
           </label>
-          {owner ? (
-            <label>
-              {t('moveBranch')}
-              <select value={screen.branchId ?? ''} onChange={(event) => void move(screen, event.target.value)}>
-                {branches.map((branch) => (
-                  <option key={branch.id} value={branch.id}>
-                    {branch.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          ) : null}
+          <label>
+            {t('screenName')}
+            <input name="name" required placeholder="Kasa üstü" />
+          </label>
+          <button type="submit" className="block">{t('addScreen')}</button>
+        </form>
+      ) : null}
+      {owner ? (
+        <form
+          className="card grid"
+          onSubmit={(event) => {
+            event.preventDefault()
+            const form = new FormData(event.currentTarget)
+            setError(null)
+            void api(q(`/api/branches/${branch.id}`), {
+              method: 'PATCH',
+              body: bodyOf({ name: String(form.get('name') || branch.name), address: String(form.get('address') || '') }),
+            })
+              .then(() => reload())
+              .catch((caught: unknown) => setError(explain(t, caught)))
+          }}
+        >
+          <h2>{t('branch')}</h2>
+          <label>
+            {t('branchName')}
+            <input name="name" defaultValue={branch.name} required />
+          </label>
+          <label>
+            {t('address')}
+            <input name="address" defaultValue={branch.address} />
+          </label>
           <div className="row">
-            {screen.menuId ? (
-              <button type="button" onClick={() => openMenu(screen)}>
-                {t('editMenu')}
-              </button>
-            ) : null}
-            <button type="button" className="danger" onClick={() => void remove(screen)}>
-              {t('deleteScreen')}
+            <button type="submit">{t('save')}</button>
+            <button
+              type="button"
+              className="danger"
+              onClick={() => {
+                setError(null)
+                void api(q(`/api/branches/${branch.id}`), { method: 'DELETE' })
+                  .then(() => go(homePath(me, businessId)))
+                  .catch((caught: unknown) => setError(explain(t, caught)))
+              }}
+            >
+              {t('deleteBranch')}
             </button>
           </div>
-        </article>
-      ))}
-    </div>
+        </form>
+      ) : null}
+      {owner ? (
+        <form
+          className="card grid"
+          onSubmit={(event) => {
+            event.preventDefault()
+            const formEl = event.currentTarget
+            const form = new FormData(formEl)
+            setError(null)
+            void api(q(`/api/branches/${branch.id}/managers`), {
+              method: 'POST',
+              body: bodyOf({
+                name: String(form.get('name') || ''),
+                email: String(form.get('email') || ''),
+                password: String(form.get('password') || ''),
+              }),
+            })
+              .then(() => {
+                formEl.reset()
+                setNotice(t('manager'))
+              })
+              .catch((caught: unknown) => setError(explain(t, caught)))
+          }}
+        >
+          <h2>{t('manager')}</h2>
+          <p className="muted">{t('managerHelp')}</p>
+          <input name="name" placeholder={t('name')} required />
+          <input name="email" type="email" placeholder={t('email')} required />
+          <input name="password" type="text" placeholder={t('password')} minLength={8} required />
+          <button type="submit">{t('manager')}</button>
+        </form>
+      ) : null}
+    </>
+  )
+}
+
+function ScreenView({
+  t,
+  lang,
+  go,
+  owner,
+  screen,
+  pages,
+  menus,
+  branches,
+  back,
+  onPages,
+  reload,
+  setError,
+  setNotice,
+  editPages,
+}: {
+  t: (key: string) => string
+  lang: Lang
+  go: (to: string) => void
+  owner: boolean
+  screen: Screen
+  pages: PageThumb[]
+  menus: Menu[]
+  branches: Branch[]
+  back: string
+  onPages: (pages: PageThumb[]) => void
+  reload: () => Promise<void>
+  setError: (value: string | null) => void
+  setNotice: (value: string | null) => void
+  editPages: () => void
+}) {
+  return (
+    <>
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <div>
+          <h1>{screen.name}</h1>
+          <p className="muted">
+            <span className={screen.online ? 'pill on' : 'pill'}>{screen.online ? t('online') : t('offline')}</span>
+            {' '}{screen.publicId} · {t('lastSeen')}: {formatSeen(screen.lastSeenAt, t('never'), lang)}
+          </p>
+        </div>
+      </div>
+      <button type="button" className="block" onClick={editPages}>{t('editPages')}</button>
+      <form
+        className="card grid"
+        onSubmit={(event) => {
+          event.preventDefault()
+          const form = new FormData(event.currentTarget)
+          setError(null)
+          void api(`/api/screens/${screen.id}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ name: String(form.get('name') || screen.name) }),
+          })
+            .then(() => reload())
+            .catch((caught: unknown) => setError(explain(t, caught)))
+        }}
+      >
+        <label>
+          {t('screenName')}
+          <input name="name" defaultValue={screen.name} required />
+        </label>
+        <button type="submit">{t('save')}</button>
+      </form>
+      <label className="card">
+        {t('slideshowScreen')}
+        <input
+          type="number"
+          min={3}
+          max={300}
+          defaultValue={screen.slideshowIntervalSec || 10}
+          onBlur={(event) => {
+            const seconds = Number(event.target.value)
+            if (!Number.isInteger(seconds) || seconds < 3 || seconds > 300) return
+            void api(`/api/screens/${screen.id}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ slideshowIntervalSec: seconds }),
+            }).catch((caught: unknown) => setError(explain(t, caught)))
+          }}
+        />
+      </label>
+      <label className="card">
+        {t('assign')}
+        <select
+          value={screen.menuId ?? ''}
+          onChange={(event) => {
+            void api(`/api/screens/${screen.id}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ menuId: event.target.value || null }),
+            })
+              .then(() => reload())
+              .catch((caught: unknown) => setError(explain(t, caught)))
+          }}
+        >
+          <option value="">{t('none')}</option>
+          {menus.map((menu) => (
+            <option key={menu.id} value={menu.id}>{menu.name}</option>
+          ))}
+        </select>
+      </label>
+      {owner ? (
+        <label className="card">
+          {t('moveBranch')}
+          <select
+            value={screen.branchId ?? ''}
+            onChange={(event) => {
+              void api(`/api/screens/${screen.id}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ branchId: event.target.value }),
+              })
+                .then(() => go(back.replace(/\/branches\/[^/]+$/, `/branches/${event.target.value}/screens/${screen.id}`)))
+                .catch((caught: unknown) => setError(explain(t, caught)))
+            }}
+          >
+            {branches.map((row) => (
+              <option key={row.id} value={row.id}>{row.name}</option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+      <section className="card grid">
+        <h2>{t('screenPages')}</h2>
+        {pages.length === 0 ? <p className="muted">{t('noPages')}</p> : null}
+        {pages.map((page, index) => (
+          <div className="thumb assign-page" key={page.id}>
+            <img src={page.url} alt="" />
+            <div className="row">
+              <strong>{t('page')} {index + 1}</strong>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  if (index === 0) return
+                  const next = pages.slice()
+                  const [item] = next.splice(index, 1)
+                  if (!item) return
+                  next.splice(index - 1, 0, item)
+                  onPages(next)
+                  void api(`/api/screens/${screen.id}/pages/order`, {
+                    method: 'PUT',
+                    body: JSON.stringify({ ids: next.map((row) => row.id) }),
+                  }).catch((caught: unknown) => setError(explain(t, caught)))
+                }}
+              >
+                {t('up')}
+              </button>
+              <button
+                type="button"
+                className="secondary"
+                onClick={() => {
+                  if (index === pages.length - 1) return
+                  const next = pages.slice()
+                  const [item] = next.splice(index, 1)
+                  if (!item) return
+                  next.splice(index + 1, 0, item)
+                  onPages(next)
+                  void api(`/api/screens/${screen.id}/pages/order`, {
+                    method: 'PUT',
+                    body: JSON.stringify({ ids: next.map((row) => row.id) }),
+                  }).catch((caught: unknown) => setError(explain(t, caught)))
+                }}
+              >
+                {t('down')}
+              </button>
+            </div>
+          </div>
+        ))}
+      </section>
+      <form
+        className="card grid"
+        onSubmit={(event) => {
+          event.preventDefault()
+          const formEl = event.currentTarget
+          const form = new FormData(formEl)
+          const password = String(form.get('password') || '')
+          const confirm = String(form.get('confirm') || '')
+          if (password !== confirm) {
+            setError(t('passwordMismatch'))
+            return
+          }
+          setError(null)
+          void api(`/api/screens/${screen.id}/password`, {
+            method: 'POST',
+            body: JSON.stringify({ password }),
+          })
+            .then(() => {
+              formEl.reset()
+              setNotice(t('passwordChanged'))
+            })
+            .catch((caught: unknown) => setError(explain(t, caught)))
+        }}
+      >
+        <h2>{t('newScreenPassword')}</h2>
+        <p className="muted">{t('screenPasswordRule')}</p>
+        <input name="password" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} required placeholder="0000" />
+        <input name="confirm" inputMode="numeric" pattern="[0-9]{4}" maxLength={4} required placeholder="0000" />
+        <button type="submit">{t('setScreenPassword')}</button>
+      </form>
+      <button
+        type="button"
+        className="danger block"
+        onClick={() => {
+          if (!window.confirm(t('removeConfirm'))) return
+          void api(`/api/screens/${screen.id}`, { method: 'DELETE' })
+            .then(() => go(back))
+            .catch((caught: unknown) => setError(explain(t, caught)))
+        }}
+      >
+        {t('deleteScreen')}
+      </button>
+    </>
   )
 }

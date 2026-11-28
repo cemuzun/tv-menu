@@ -2,7 +2,7 @@ import type { Context, Hono } from 'hono'
 import { assertMenuAccess, requireAuth, requireUser, scopedBusinessId } from '../access.js'
 import { imageUrl, originOf, type AppVars, type Deps } from '../deps.js'
 import { HttpError } from '../http.js'
-import { publishMenuScreens } from '../publish.js'
+import { publishMenuScreens, publishScreenById } from '../publish.js'
 import { imageJson, itemJson, menuJson } from '../present.js'
 import { MAX_UPLOAD_BYTES, type MenuImageRow, type MenuItemRow, type MenuRow } from '../types.js'
 import { asObject, boolOf, colorOf, intervalOf, modeOf, optionalString, priceToCents, requiredString, sniffImage } from '../validate.js'
@@ -164,13 +164,19 @@ export function registerMenus(app: Hono<{ Variables: AppVars }>, deps: Deps): vo
 
   app.delete('/api/menus/:id', async (c) => {
     const menu = await assertMenuAccess(deps.db, c.get('auth'), c.req.param('id'))
-    const used = await deps.db.get<{ id: string }>('SELECT id FROM screens WHERE menu_id = ?', [menu.id])
-    if (used) throw new HttpError(409, 'This menu is still assigned to a screen', 'MENU_IN_USE')
+    const origin = originOf(c, deps.config)
+    const screens = await deps.db.all<{ id: string }>('SELECT id FROM screens WHERE menu_id = ?', [menu.id])
     const images = await deps.db.all<MenuImageRow>('SELECT * FROM menu_images WHERE menu_id = ?', [menu.id])
-    for (const image of images) await deps.media.delete(image.storage_key)
+    for (const image of images) {
+      await deps.db.run('DELETE FROM screen_images WHERE image_id = ?', [image.id])
+      await deps.media.delete(image.storage_key)
+    }
     await deps.db.run('DELETE FROM menu_images WHERE menu_id = ?', [menu.id])
     await deps.db.run('DELETE FROM menu_items WHERE menu_id = ?', [menu.id])
+    const now = new Date().toISOString()
+    await deps.db.run('UPDATE screens SET menu_id = NULL, updated_at = ? WHERE menu_id = ?', [now, menu.id])
     await deps.db.run('DELETE FROM menus WHERE id = ?', [menu.id])
+    for (const screen of screens) await publishScreenById(deps, screen.id, origin)
     return c.json({ ok: true })
   })
 

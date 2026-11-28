@@ -23,7 +23,9 @@ export function MenuEditor({
   const [error, setError] = useState<string | null>(null)
   const [drafts, setDrafts] = useState<Record<string, { category: string; name: string; description: string; price: string; available: boolean }>>({})
   const [picks, setPicks] = useState<Record<string, string[]>>({})
+  const [dragOver, setDragOver] = useState(false)
   const branchId = new URLSearchParams(window.location.search).get('branch') || ''
+  const focusPages = new URLSearchParams(window.location.search).get('focus') === 'pages'
 
   async function load(): Promise<void> {
     const body = await api<Detail>(`/api/menus/${menuId}`)
@@ -149,6 +151,27 @@ export function MenuEditor({
     void order(kind, next)
   }
 
+  async function uploadMany(files: File[]): Promise<void> {
+    if (files.length === 0) return
+    setError(null)
+    try {
+      for (const file of files) {
+        const pages = await pagesOf(file)
+        for (const page of pages) {
+          const form = new FormData()
+          form.set('file', page)
+          await api(`/api/menus/${menuId}/images`, { method: 'POST', body: form })
+        }
+      }
+      if (detail?.menu.mode !== 'IMAGES') {
+        await api(`/api/menus/${menuId}`, { method: 'PATCH', body: JSON.stringify({ mode: 'IMAGES', showQr: false }) })
+      }
+      await load()
+    } catch (caught) {
+      setError(explain(t, caught))
+    }
+  }
+
   async function upload(file: File, imageId?: string): Promise<void> {
     setError(null)
     try {
@@ -184,13 +207,37 @@ export function MenuEditor({
         <button type="button" className="secondary" onClick={() => go(backTo)}>
           {t('back')}
         </button>
+        <button
+          type="button"
+          className="danger"
+          onClick={() => {
+            if (!window.confirm(t('deleteMenuConfirm'))) return
+            void api(`/api/menus/${menuId}`, { method: 'DELETE' })
+              .then(() => go(backTo))
+              .catch((caught: unknown) => setError(explain(t, caught)))
+          }}
+        >
+          {t('deleteMenu')}
+        </button>
         <div>
           <h1>{screen ? screen.name : menu.name}</h1>
-          {screen ? <p className="muted">{menu.name}</p> : null}
+          <p className="muted">{menu.mode === 'IMAGES' ? t('menuTypeImages') : t('menuTypeTemplate')}</p>
         </div>
       </div>
       <Banner message={error} />
       {screenCount > 1 ? <p className="banner">{t('sharedMenu')}</p> : null}
+      {focusPages ? (
+        <p>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => go(window.location.pathname + window.location.search.replace(/([?&])focus=pages&?/, '$1').replace(/[?&]$/, ''))}
+          >
+            {t('menuSettings')}
+          </button>
+        </p>
+      ) : null}
+      {focusPages ? null : (
       <form className="card grid" key={menu.updatedAt} onSubmit={(event) => void saveMenu(event)}>
         {screen ? (
           <div className="grid two">
@@ -260,8 +307,9 @@ export function MenuEditor({
         </label>
         <button type="submit">{t('save')}</button>
       </form>
+      )}
 
-      {menu.mode === 'TEMPLATE' ? (
+      {menu.mode === 'TEMPLATE' && !focusPages ? (
         <section className="card grid">
           <h2>{t('modeTemplate')}</h2>
           <p className="muted">{t('itemsHelp')}</p>
@@ -345,23 +393,41 @@ export function MenuEditor({
             )
           })}
         </section>
-      ) : (
-        <section className="card grid">
-          <h2>{t('modeImages')}</h2>
+      ) : null}
+      <section className="card grid" data-testid="menu-pages">
+          <h2>{t('addPdfJpg')}</h2>
           <p className="muted">{t('imagesHelp')}</p>
-          <label className="btn">
-            {t('upload')}
-            <input
-              type="file"
-              accept="image/png,image/jpeg,.jpg,.jpeg,.png,application/pdf"
-              hidden
-              onChange={(event) => {
-                const file = event.target.files?.[0]
-                if (file) void upload(file)
-                event.target.value = ''
-              }}
-            />
-          </label>
+          <div
+            className={dragOver ? 'drop over' : 'drop'}
+            onDragOver={(event) => {
+              event.preventDefault()
+              setDragOver(true)
+            }}
+            onDragLeave={() => setDragOver(false)}
+            onDrop={(event) => {
+              event.preventDefault()
+              setDragOver(false)
+              void uploadMany([...event.dataTransfer.files])
+            }}
+          >
+            <strong>{t('addPdfJpg')}</strong>
+            <p className="muted">{t('dropPages')}</p>
+            <label className="btn">
+              {t('addPdfJpg')}
+              <input
+                type="file"
+                accept="image/jpeg,.jpg,.jpeg,.png,application/pdf,.pdf"
+                multiple
+                hidden
+                data-testid="add-pages"
+                onChange={(event) => {
+                  const files = [...(event.target.files ?? [])]
+                  if (files.length > 0) void uploadMany(files)
+                  event.target.value = ''
+                }}
+              />
+            </label>
+          </div>
           <h2>{t('assignPages')}</h2>
           <p className="muted">{t('assignPagesHelp')}</p>
           {detail.screens.filter((row) => !branchId || row.branchId === branchId).length === 0 ? (
@@ -446,8 +512,7 @@ export function MenuEditor({
               {t('saveAssignments')}
             </button>
           ) : null}
-        </section>
-      )}
+      </section>
     </main>
   )
 }

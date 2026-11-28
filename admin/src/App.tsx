@@ -58,7 +58,11 @@ export function App() {
 
   const tv = /^\/tv\/([^/]+)$/.exec(path)
   const menuPath = /^\/app\/menus\/([^/]+)$/.exec(path)
-  const businessPath = /^\/app\/businesses\/([^/]+)$/.exec(path)
+  const saScreen = /^\/app\/businesses\/([^/]+)\/branches\/([^/]+)\/screens\/([^/]+)$/.exec(path)
+  const saBranch = /^\/app\/businesses\/([^/]+)\/branches\/([^/]+)$/.exec(path)
+  const saBusiness = /^\/app\/businesses\/([^/]+)$/.exec(path)
+  const ownScreen = /^\/app\/branches\/([^/]+)\/screens\/([^/]+)$/.exec(path)
+  const ownBranch = /^\/app\/branches\/([^/]+)$/.exec(path)
   const account = me && me.role !== 'SCREEN' ? me : null
   const screenSession = me && me.role === 'SCREEN' ? me : null
 
@@ -67,18 +71,72 @@ export function App() {
     if (tv) body = <TvPage publicId={decodeURIComponent(tv[1] ?? '')} me={account} t={t} go={go} onAuth={() => void refresh()} />
     else if (path === '/app/password' && account) body = <PasswordForm t={t} mode="user" />
     else if (path === '/password' && screenSession) body = <PasswordForm t={t} mode="screen" />
-    else if (businessPath && account?.role === 'SUPER_ADMIN') {
+    else if (saScreen && account?.role === 'SUPER_ADMIN') {
       body = (
         <Dashboard
-          key={decodeURIComponent(businessPath[1] ?? '')}
+          key={saScreen[3]}
           me={account}
           t={t}
           lang={lang}
           go={go}
-          businessId={decodeURIComponent(businessPath[1] ?? '')}
+          businessId={decodeURIComponent(saScreen[1] ?? '')}
+          view="screen"
+          branchId={decodeURIComponent(saScreen[2] ?? '')}
+          screenId={decodeURIComponent(saScreen[3] ?? '')}
+        />
+      )
+    } else if (saBranch && account?.role === 'SUPER_ADMIN') {
+      body = (
+        <Dashboard
+          key={saBranch[2]}
+          me={account}
+          t={t}
+          lang={lang}
+          go={go}
+          businessId={decodeURIComponent(saBranch[1] ?? '')}
+          view="branch"
+          branchId={decodeURIComponent(saBranch[2] ?? '')}
+        />
+      )
+    } else if (saBusiness && account?.role === 'SUPER_ADMIN') {
+      body = (
+        <Dashboard
+          key={saBusiness[1]}
+          me={account}
+          t={t}
+          lang={lang}
+          go={go}
+          businessId={decodeURIComponent(saBusiness[1] ?? '')}
+          view="business"
         />
       )
     } else if (path === '/app/businesses' && account?.role === 'SUPER_ADMIN') body = <Businesses t={t} go={go} />
+    else if (ownScreen && account && account.role !== 'SUPER_ADMIN') {
+      body = (
+        <Dashboard
+          key={ownScreen[2]}
+          me={account}
+          t={t}
+          lang={lang}
+          go={go}
+          view="screen"
+          branchId={decodeURIComponent(ownScreen[1] ?? '')}
+          screenId={decodeURIComponent(ownScreen[2] ?? '')}
+        />
+      )
+    } else if (ownBranch && account && account.role !== 'SUPER_ADMIN') {
+      body = (
+        <Dashboard
+          key={ownBranch[1]}
+          me={account}
+          t={t}
+          lang={lang}
+          go={go}
+          view="branch"
+          branchId={decodeURIComponent(ownBranch[1] ?? '')}
+        />
+      )
+    }
     else if (menuPath && account) {
       const from = new URLSearchParams(window.location.search).get('from')
       const backTo = from && from.startsWith('/app/') ? from : account.role === 'SUPER_ADMIN' ? '/app/businesses' : '/app'
@@ -102,7 +160,9 @@ export function App() {
         />
       )
     } else if (path === '/app' && account?.role === 'SUPER_ADMIN') body = <p className="muted">{t('loading')}</p>
-    else if (path === '/app' && account) body = <Dashboard me={account} t={t} lang={lang} go={go} />
+    else if (path === '/app' && account?.role === 'BRANCH_MANAGER') {
+      body = <Dashboard me={account} t={t} lang={lang} go={go} view="branch" branchId={account.branchId ?? ''} />
+    } else if (path === '/app' && account) body = <Dashboard me={account} t={t} lang={lang} go={go} view="business" />
     else body = <Gate t={t} go={go} onAuth={() => void refresh()} initial={path === '/signup' ? 'signup' : 'screen'} />
   }
 
@@ -134,8 +194,8 @@ export function App() {
                 {t('businesses')}
               </a>
             ) : (
-              <a className={path === '/app' ? 'active' : ''} href="/app" onClick={(event) => { event.preventDefault(); go('/app') }}>
-                {t('dashboard')}
+              <a className={path === '/app' || path.startsWith('/app/branches') ? 'active' : ''} href="/app" onClick={(event) => { event.preventDefault(); go('/app') }}>
+                {account.role === 'BRANCH_MANAGER' ? t('branch') : t('myBusiness')}
               </a>
             )}
           </nav>
