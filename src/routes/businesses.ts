@@ -72,4 +72,23 @@ export function registerBusinesses(app: Hono<{ Variables: AppVars }>, deps: Deps
     }
     return c.json({ id: business.id, name: name && name.length > 0 ? name : business.name, active })
   })
+
+  app.get('/api/businesses/:id/users', async (c) => {
+    requireSuper(c.get('auth'))
+    const business = await deps.db.get<BusinessRow>('SELECT * FROM businesses WHERE id = ?', [c.req.param('id')])
+    if (!business) throw new HttpError(404, 'Business not found', 'NOT_FOUND')
+    const users = await deps.db.all<{ id: string; email: string; name: string; role: string; branch_id: string | null }>(
+      'SELECT id, email, name, role, branch_id FROM users WHERE business_id = ? ORDER BY created_at ASC',
+      [business.id],
+    )
+    return c.json({
+      users: users.map((user) => ({
+        id: user.id,
+        email: user.email,
+        name: user.name,
+        role: user.role,
+        branchId: user.branch_id,
+      })),
+    })
+  })
 }

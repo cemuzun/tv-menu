@@ -30,7 +30,7 @@ export function requireStaff(auth: AuthToken | null): Extract<AuthToken, { typ: 
 export function scopedBusinessId(auth: AuthToken | null, requested?: string | null): string {
   const user = requireUser(auth)
   if (user.role === 'SUPER_ADMIN') {
-    if (!requested) throw new HttpError(400, 'businessId is required', 'BAD_FIELD')
+    if (!requested) throw new HttpError(400, 'Choose a business first', 'BUSINESS_REQUIRED')
     return requested
   }
   if ((user.role !== 'OWNER' && user.role !== 'BRANCH_MANAGER') || !user.businessId) {

@@ -22,6 +22,8 @@ export function Dashboard({
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const [menuName, setMenuName] = useState('')
+  const [business, setBusiness] = useState<{ id: string; name: string; active: boolean; ownerEmail: string | null } | null>(null)
+  const [users, setUsers] = useState<Array<{ id: string; name: string; email: string; role: string }>>([])
   const owner = me.role === 'OWNER' || (me.role === 'SUPER_ADMIN' && Boolean(businessId))
   const canAdd = owner || me.role === 'BRANCH_MANAGER'
   function q(path: string): string {
@@ -34,6 +36,7 @@ export function Dashboard({
   }
 
   async function load(): Promise<void> {
+    if (me.role === 'SUPER_ADMIN' && !businessId) return
     const [screenBody, menuBody, branchBody] = await Promise.all([
       api<{ screens: Screen[] }>(q('/api/screens')),
       api<{ menus: Menu[] }>(q('/api/menus')),
@@ -42,15 +45,27 @@ export function Dashboard({
     setScreens(screenBody.screens)
     setMenus(menuBody.menus)
     setBranches(branchBody.branches)
+    if (me.role === 'SUPER_ADMIN' && businessId) {
+      const [businessBody, userBody] = await Promise.all([
+        api<{ businesses: Array<{ id: string; name: string; active: boolean; ownerEmail: string | null }> }>('/api/businesses'),
+        api<{ users: Array<{ id: string; name: string; email: string; role: string }> }>(`/api/businesses/${businessId}/users`),
+      ])
+      setBusiness(businessBody.businesses.find((row) => row.id === businessId) ?? null)
+      setUsers(userBody.users)
+    }
   }
 
   useEffect(() => {
+    if (me.role === 'SUPER_ADMIN' && !businessId) {
+      setError(t('noBusiness'))
+      return
+    }
     void load().catch((caught: unknown) => setError(explain(t, caught)))
     const timer = window.setInterval(() => {
       void load().catch(() => undefined)
     }, 15 * 60 * 1000)
     return () => window.clearInterval(timer)
-  }, [])
+  }, [businessId])
 
   useEffect(() => {
     const ids = screens.map((screen) => screen.publicId).join(',')
@@ -262,8 +277,11 @@ export function Dashboard({
     <main className="wrap">
       <div className="row" style={{ justifyContent: 'space-between' }}>
         <div>
-          <h1>{me.businessName || t('dashboard')}</h1>
-          <p className="muted">{me.businessActive === false ? t('paused') : t('active')}</p>
+          <h1>{business?.name || me.businessName || t('dashboard')}</h1>
+          <p className="muted">
+            {(business ? business.active : me.businessActive) === false ? t('paused') : t('active')}
+            {business?.ownerEmail ? ` · ${business.ownerEmail}` : ''}
+          </p>
         </div>
         <div className="row">
           {owner ? (
@@ -283,6 +301,46 @@ export function Dashboard({
       </div>
       <Banner message={error} />
       {notice ? <div className="banner ok">{notice}</div> : null}
+      {me.role === 'SUPER_ADMIN' && !businessId ? (
+        <p>
+          <button type="button" onClick={() => go('/app/businesses')}>
+            {t('businesses')}
+          </button>
+        </p>
+      ) : null}
+      {me.role === 'SUPER_ADMIN' && business ? (
+        <form
+          className="card row"
+          onSubmit={(event) => {
+            event.preventDefault()
+            const form = new FormData(event.currentTarget)
+            setError(null)
+            void api(`/api/businesses/${business.id}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ name: String(form.get('name') || business.name) }),
+            })
+              .then(() => load())
+              .catch((caught: unknown) => setError(explain(t, caught)))
+          }}
+        >
+          <input name="name" defaultValue={business.name} aria-label={t('businessName')} required />
+          <button type="submit">{t('renameBusiness')}</button>
+          <button
+            type="button"
+            className="secondary"
+            onClick={() => {
+              void api(`/api/businesses/${business.id}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ active: !business.active }),
+              })
+                .then(() => load())
+                .catch((caught: unknown) => setError(explain(t, caught)))
+            }}
+          >
+            {business.active ? t('disable') : t('enable')}
+          </button>
+        </form>
+      ) : null}
 
       {canAdd ? (
         <form className="card claim-card grid" onSubmit={(event) => void claim(event)}>
@@ -449,6 +507,25 @@ export function Dashboard({
         </section>
       ) : null}
 
+      {me.role === 'SUPER_ADMIN' && users.length > 0 ? (
+        <section className="grid">
+          <h2>{t('users')}</h2>
+          <div className="card" style={{ overflowX: 'auto' }}>
+            <table>
+              <tbody>
+                {users.map((user) => (
+                  <tr key={user.id}>
+                    <td>{user.name}</td>
+                    <td>{user.email}</td>
+                    <td>{user.role}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      ) : null}
+
       <section className="grid">
         <h2>{t('menus')}</h2>
         {canAdd ? (
@@ -560,7 +637,7 @@ function ScreenGrid({
               </button>
             ) : null}
             <button type="button" className="danger" onClick={() => void remove(screen)}>
-              {t('removeScreen')}
+              {t('deleteScreen')}
             </button>
           </div>
         </article>
