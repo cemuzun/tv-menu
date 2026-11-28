@@ -60,22 +60,16 @@ trap cleanup EXIT
 
 export XDG_DATA_HOME="$WORK/xdg"
 mkdir -p "$XDG_DATA_HOME"
-if [[ -d "/run/user/$(id -u)" ]]; then
-  export XDG_RUNTIME_DIR="/run/user/$(id -u)"
-elif [[ -z "${XDG_RUNTIME_DIR:-}" ]]; then
-  export XDG_RUNTIME_DIR="$WORK/runtime"
-  mkdir -p "$XDG_RUNTIME_DIR"
-  chmod 700 "$XDG_RUNTIME_DIR"
-fi
-# This gnome-keyring refuses --start together with --unlock. Start first so the
-# control socket exists, then unlock the new login keyring with an empty password.
-keyring_out="$WORK/keyring.out"
-gnome-keyring-daemon --start --components=secrets >"$keyring_out"
-eval "$(cat "$keyring_out")"
-export GNOME_KEYRING_CONTROL SSH_AUTH_SOCK
-if [[ -z "${GNOME_KEYRING_CONTROL:-}" ]]; then
-  echo "Throwaway keyring did not start." >&2
-  cat "$keyring_out" >&2
+export XDG_RUNTIME_DIR="$WORK/runtime"
+mkdir -p "$XDG_RUNTIME_DIR"
+chmod 700 "$XDG_RUNTIME_DIR"
+# --start does not print environment variables on this gnome-keyring, and it
+# cannot be combined with --unlock. The control socket is created under the
+# runtime directory. Unlock that new keyring with an empty password.
+gnome-keyring-daemon --start --components=secrets >/dev/null
+export GNOME_KEYRING_CONTROL="$XDG_RUNTIME_DIR/keyring"
+if [[ ! -S "$GNOME_KEYRING_CONTROL/control" ]]; then
+  echo "Throwaway keyring did not create a control socket." >&2
   exit 1
 fi
 printf '' | gnome-keyring-daemon --unlock --components=secrets
