@@ -3,6 +3,7 @@ import { createApp } from '../src/app.js'
 import type { Config } from '../src/types.js'
 import { openNodeDb } from '../src/db-node.js'
 import { MemoryMedia } from '../src/media.js'
+import { migrate } from '../src/migrate.js'
 import { ANDROID_RELEASE } from '../src/release.js'
 import { SCHEMA_SQL } from '../src/schema.js'
 import { describe, expect, test } from 'vitest'
@@ -848,7 +849,7 @@ describe('vitrin api', () => {
       menu: { images: unknown[]; slideshowIntervalSec: number }
     }
     expect(manifest.menu.images).toHaveLength(0)
-    expect(manifest.menu.slideshowIntervalSec).toBe(12)
+    expect(manifest.menu.slideshowIntervalSec).toBe(10)
     const other = (await (await app.request(new URL(second.manifestUrl).pathname)).json()) as { menu: { images: Array<{ id: string }> } }
     expect(other.menu.images.map((row) => row.id)).toEqual([image.id])
 
@@ -888,6 +889,103 @@ describe('vitrin api', () => {
     const show = listed.businesses.find((row) => row.name === 'Show')
     expect(show?.screenCount).toBe(2)
     expect(show?.ownerEmail).toBe('owner2@show.test')
+  })
+
+  test('one existing image stays fixed and a screen can play pages from two menus', async () => {
+    const db = openNodeDb(':memory:')
+    for (const statement of SCHEMA_SQL.split(';').map((part) => part.trim()).filter((part) => part.length > 0)) {
+      await db.exec(statement.endsWith(';') ? statement : `${statement};`)
+    }
+    const now = new Date().toISOString()
+    await db.run(
+      `INSERT INTO menus (id, business_id, name, mode, slideshow_interval_sec, title, currency, accent_color, background_color, text_color, show_qr, updated_at, created_at)
+       VALUES ('menu-1', NULL, 'Boards', 'IMAGES', 10, '', 'TRY', '#e07a4c', '#141210', '#f4efe6', 0, ?, ?)`,
+      [now, now],
+    )
+    await db.run(
+      `INSERT INTO menu_images (id, menu_id, storage_key, mime_type, sort_order, created_at) VALUES ('img-1', 'menu-1', 'media/a.png', 'image/png', 0, ?)`,
+      [now],
+    )
+    await db.run(
+      `INSERT INTO screens (id, public_id, password_hash, device_token_hash, business_id, name, menu_id, orientation, last_seen_at, updated_at, created_at)
+       VALUES ('screen-1', '0001', 'hash', 'device-fixed', NULL, 'TV', 'menu-1', 'landscape', NULL, ?, ?)`,
+      [now, now],
+    )
+    await migrate(db)
+    const linked = await db.get<{ count: number }>('SELECT COUNT(*) AS count FROM screen_images WHERE screen_id = ?', ['screen-1'])
+    expect(linked?.count).toBe(1)
+    await db.run(
+      `INSERT INTO menu_images (id, menu_id, storage_key, mime_type, sort_order, created_at) VALUES ('img-2', 'menu-1', 'media/b.png', 'image/png', 1, ?)`,
+      [now],
+    )
+    await migrate(db)
+    const still = await db.get<{ count: number }>('SELECT COUNT(*) AS count FROM screen_images WHERE screen_id = ?', ['screen-1'])
+    expect(still?.count).toBe(1)
+
+    const app = createApp({ db, media: new MemoryMedia(), config: testConfig() })
+    const signup = await app.request('/api/auth/signup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'two@cafe.test', password: 'password1', name: 'Owner', businessName: 'Two' }),
+    })
+    const cafe = (await signup.json()) as { token: string }
+    const headers = { authorization: `Bearer ${cafe.token}`, 'content-type': 'application/json' }
+    const branch = (await (
+      await app.request('/api/branches', { method: 'POST', headers, body: JSON.stringify({ name: 'Salon' }) })
+    ).json()) as { branch: { id: string } }
+    const boot = (await (await app.request('/api/player/bootstrap', { method: 'POST' })).json()) as {
+      publicId: string
+      password: string
+      manifestUrl: string
+    }
+    const claimed = await app.request('/api/screens/claim', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ publicId: boot.publicId, password: boot.password, name: 'Ekran 2', branchId: branch.branch.id }),
+    })
+    const screen = ((await claimed.json()) as { screen: { id: string } }).screen
+    const makeMenu = async (name: string) => {
+      const created = (await (
+        await app.request('/api/menus', { method: 'POST', headers, body: JSON.stringify({ name, mode: 'IMAGES' }) })
+      ).json()) as { menu: { id: string } }
+      const form = new FormData()
+      form.set('file', new File([PNG], `${name}.png`, { type: 'image/png' }))
+      const uploaded = (await (
+        await app.request(`/api/menus/${created.menu.id}/images`, {
+          method: 'POST',
+          headers: { authorization: `Bearer ${cafe.token}` },
+          body: form,
+        })
+      ).json()) as { image: { id: string } }
+      return uploaded.image.id
+    }
+    const pageA = await makeMenu('Kahve')
+    const pageB = await makeMenu('Tatlı')
+    const shown = await app.request(`/api/screens/${screen.id}/show`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ imageIds: [pageB, pageA], slideshowIntervalSec: 15 }),
+    })
+    expect(shown.status).toBe(200)
+    const manifest = (await (await app.request(new URL(boot.manifestUrl).pathname)).json()) as {
+      menu: { mode: string; images: Array<{ id: string }>; slideshowIntervalSec: number }
+      screen: { slideshowIntervalSec: number }
+    }
+    expect(manifest.menu.mode).toBe('IMAGES')
+    expect(manifest.menu.images.map((image) => image.id)).toEqual([pageB, pageA])
+    expect(manifest.screen.slideshowIntervalSec).toBe(15)
+    const fixed = await app.request(`/api/screens/${screen.id}/show`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ imageIds: [pageA], slideshowIntervalSec: 3 }),
+    })
+    expect(fixed.status).toBe(200)
+    const single = (await (await app.request(new URL(boot.manifestUrl).pathname)).json()) as {
+      menu: { images: unknown[] }
+      screen: { slideshowIntervalSec: number }
+    }
+    expect(single.menu.images).toHaveLength(1)
+    expect(single.screen.slideshowIntervalSec).not.toBe(3)
   })
 
   test('publishing notifies the screen hub', async () => {

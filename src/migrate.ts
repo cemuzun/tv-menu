@@ -31,6 +31,10 @@ const EXTRA = [
     PRIMARY KEY (screen_id, image_id)
   )`,
   'CREATE INDEX IF NOT EXISTS idx_screen_images_image ON screen_images(image_id)',
+  `CREATE TABLE IF NOT EXISTS app_flags (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+  )`,
 ]
 
 function ended(sql: string): string {
@@ -50,6 +54,21 @@ export async function migrate(db: Db): Promise<void> {
   await remapLegacyScreenIds(db)
   await attachOrphanScreens(db)
   await backfillScreenImages(db)
+  await backfillImagePlaylists(db)
+}
+
+async function backfillImagePlaylists(db: Db): Promise<void> {
+  const done = await db.get<{ key: string }>("SELECT key FROM app_flags WHERE key = 'image_playlist_v1'")
+  if (done) return
+  await db.exec(
+    `INSERT INTO screen_images (screen_id, image_id, sort_order)
+     SELECT s.id, i.id, i.sort_order
+     FROM screens s
+     JOIN menus m ON m.id = s.menu_id AND m.mode = 'IMAGES'
+     JOIN menu_images i ON i.menu_id = m.id
+     WHERE NOT EXISTS (SELECT 1 FROM screen_images p WHERE p.screen_id = s.id)`,
+  )
+  await db.run("INSERT INTO app_flags (key, value) VALUES ('image_playlist_v1', '1')")
 }
 
 async function backfillScreenImages(db: Db): Promise<void> {

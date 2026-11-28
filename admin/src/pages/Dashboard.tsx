@@ -5,7 +5,7 @@ import { ResetPassword } from './Password'
 import { Banner, explain, formatSeen } from '../ui'
 
 type View = 'business' | 'branch' | 'screen'
-type PageThumb = { id: string; url: string; sortOrder: number }
+type PageThumb = { id: string; url: string; sortOrder: number; menuName?: string }
 type BusinessInfo = { id: string; name: string; active: boolean; ownerEmail: string | null }
 type Person = { id: string; name: string; email: string; role: string }
 
@@ -511,6 +511,141 @@ function displayMode(t: (key: string) => string, mode: string, pageCount: number
   return t('slideshowMode').replace('{n}', String(pageCount)).replace('{sec}', String(seconds || 10))
 }
 
+function PlaylistForm({
+  screen,
+  menus,
+  pages,
+  t,
+  onSaved,
+  setError,
+  setNotice,
+}: {
+  screen: Screen
+  menus: Menu[]
+  pages: PageThumb[]
+  t: (key: string) => string
+  onSaved: () => Promise<void>
+  setError: (value: string | null) => void
+  setNotice: (value: string | null) => void
+}) {
+  const [picked, setPicked] = useState<string[]>(pages.map((page) => page.id))
+  const [choices, setChoices] = useState<Array<PageThumb & { menuId: string; menuName: string }>>([])
+  const [seconds, setSeconds] = useState(screen.slideshowIntervalSec || 10)
+
+  useEffect(() => {
+    setPicked(pages.map((page) => page.id))
+  }, [pages.map((page) => page.id).join('|')])
+
+  useEffect(() => {
+    const imageMenus = menus.filter((menu) => menu.mode === 'IMAGES')
+    void Promise.all(
+      imageMenus.map(async (menu) => {
+        const detail = await api<{ images: Array<{ id: string; url: string }> }>(`/api/menus/${menu.id}`)
+        return detail.images.map((image) => ({
+          id: image.id,
+          url: image.url,
+          sortOrder: 0,
+          menuId: menu.id,
+          menuName: menu.name,
+        }))
+      }),
+    )
+      .then((groups) => setChoices(groups.flat()))
+      .catch((caught: unknown) => setError(explain(t, caught)))
+  }, [menus.map((menu) => menu.id).join('|')])
+
+  function toggle(id: string, on: boolean): void {
+    setPicked(on ? [...picked, id] : picked.filter((row) => row !== id))
+  }
+
+  function toggleMenu(menuId: string, on: boolean): void {
+    const ids = choices.filter((page) => page.menuId === menuId).map((page) => page.id)
+    setPicked(on ? [...picked, ...ids.filter((id) => !picked.includes(id))] : picked.filter((id) => !ids.includes(id)))
+  }
+
+  const groups = [...new Set(choices.map((page) => page.menuId))]
+
+  return (
+    <div className="grid">
+      <h2>{t('pickMenus')}</h2>
+      {groups.map((menuId) => {
+        const rows = choices.filter((page) => page.menuId === menuId)
+        const allOn = rows.length > 0 && rows.every((page) => picked.includes(page.id))
+        return (
+          <div className="grid" key={menuId}>
+            <label className="check">
+              <input type="checkbox" checked={allOn} onChange={(event) => toggleMenu(menuId, event.target.checked)} />
+              <strong>{rows[0]?.menuName}</strong>
+            </label>
+            {rows.map((page) => (
+              <label className="check" key={page.id}>
+                <input type="checkbox" checked={picked.includes(page.id)} onChange={(event) => toggle(page.id, event.target.checked)} />
+                <img src={page.url} alt="" className="mini" />
+              </label>
+            ))}
+          </div>
+        )
+      })}
+      {picked.length > 1 ? (
+        <>
+          <div className="row">
+            {picked.map((id, index) => {
+              const page = choices.find((row) => row.id === id) ?? pages.find((row) => row.id === id)
+              return (
+                <span key={id} className="row">
+                  <img src={page?.url ?? ''} alt="" className="mini" />
+                  <button type="button" className="secondary" onClick={() => {
+                    if (index === 0) return
+                    const next = picked.slice()
+                    const [item] = next.splice(index, 1)
+                    if (!item) return
+                    next.splice(index - 1, 0, item)
+                    setPicked(next)
+                  }}>{t('up')}</button>
+                  <button type="button" className="secondary" onClick={() => {
+                    if (index === picked.length - 1) return
+                    const next = picked.slice()
+                    const [item] = next.splice(index, 1)
+                    if (!item) return
+                    next.splice(index + 1, 0, item)
+                    setPicked(next)
+                  }}>{t('down')}</button>
+                </span>
+              )
+            })}
+          </div>
+          <label>
+            {t('slideshowScreen')}
+            <input type="number" min={3} max={300} value={seconds || 10} onChange={(event) => setSeconds(Number(event.target.value) || 10)} />
+          </label>
+        </>
+      ) : (
+        <p className="muted">{picked.length === 1 ? t('singlePage') : t('showingNothing')}</p>
+      )}
+      <button
+        type="button"
+        onClick={() => {
+          setError(null)
+          void api(`/api/screens/${screen.id}/show`, {
+            method: 'PUT',
+            body: JSON.stringify({
+              imageIds: picked,
+              ...(picked.length > 1 ? { slideshowIntervalSec: seconds || 10 } : {}),
+            }),
+          })
+            .then(() => {
+              setNotice(displayMode(t, 'IMAGES', picked.length, seconds || 10))
+              return onSaved()
+            })
+            .catch((caught: unknown) => setError(explain(t, caught)))
+        }}
+      >
+        {t('save')}
+      </button>
+    </div>
+  )
+}
+
 function BranchScreenCard({
   screen,
   menus,
@@ -532,10 +667,6 @@ function BranchScreenCard({
 }) {
   const [pages, setPages] = useState<PageThumb[]>([])
   const [open, setOpen] = useState(false)
-  const [menuId, setMenuId] = useState(screen.menuId ?? '')
-  const [picked, setPicked] = useState<string[]>([])
-  const [choices, setChoices] = useState<PageThumb[]>([])
-  const [seconds, setSeconds] = useState(screen.slideshowIntervalSec || 10)
   const menu = menus.find((row) => row.id === screen.menuId)
 
   useEffect(() => {
@@ -544,30 +675,8 @@ function BranchScreenCard({
       .catch(() => setPages([]))
   }, [screen.id, screen.menuId])
 
-  async function edit(): Promise<void> {
-    const nextMenu = screen.menuId ?? menus[0]?.id ?? ''
-    setMenuId(nextMenu)
-    setSeconds(screen.slideshowIntervalSec || 10)
-    setOpen(true)
-    if (!nextMenu) return
-    const detail = await api<{ menu: Menu; images: Array<{ id: string; url: string }> }>(`/api/menus/${nextMenu}`)
-    setChoices(detail.images.map((image) => ({ id: image.id, url: image.url, sortOrder: 0 })))
-    setPicked(pages.map((page) => page.id))
-  }
-
-  async function chooseMenu(next: string): Promise<void> {
-    setMenuId(next)
-    if (!next) {
-      setChoices([])
-      setPicked([])
-      return
-    }
-    const detail = await api<{ images: Array<{ id: string; url: string }> }>(`/api/menus/${next}`)
-    setChoices(detail.images.map((image) => ({ id: image.id, url: image.url, sortOrder: 0 })))
-    setPicked(detail.images.map((image) => image.id))
-  }
-
-  const modeText = displayMode(t, menu?.mode ?? '', pages.length, screen.slideshowIntervalSec || 10)
+  const modeText = displayMode(t, pages.length > 0 ? 'IMAGES' : menu?.mode ?? '', pages.length, screen.slideshowIntervalSec || 10)
+  const menuNames = [...new Set(pages.map((page) => page.menuName).filter((name): name is string => Boolean(name)))]
 
   return (
     <article className="card screen-card">
@@ -577,7 +686,7 @@ function BranchScreenCard({
       </div>
       <div className="id">{screen.publicId}</div>
       <div className="meta">{t('lastSeen')}: {formatSeen(screen.lastSeenAt, t('never'), lang)}</div>
-      <p>{modeText}{menu ? ` · ${menu.name}` : ''}</p>
+      <p>{modeText}{menuNames.length > 0 ? ` · ${menuNames.join(', ')}` : menu ? ` · ${menu.name}` : ''}</p>
       {pages.length > 0 ? (
         <div className="row">
           {pages.map((page) => (
@@ -586,62 +695,22 @@ function BranchScreenCard({
         </div>
       ) : null}
       <div className="row">
-        <button type="button" onClick={() => void edit()}>{t('changeDisplay')}</button>
+        <button type="button" onClick={() => setOpen((value) => !value)}>{t('changeDisplay')}</button>
         <button type="button" className="secondary" onClick={onOpen}>{t('openScreen')}</button>
       </div>
       {open ? (
-        <div className="grid">
-          <label>
-            {t('assign')}
-            <select value={menuId} onChange={(event) => void chooseMenu(event.target.value)}>
-              <option value="">{t('none')}</option>
-              {menus.map((row) => (
-                <option key={row.id} value={row.id}>{row.name}</option>
-              ))}
-            </select>
-          </label>
-          {choices.length > 0 ? (
-            <div className="grid">
-              {choices.map((page) => (
-                <label className="check" key={page.id}>
-                  <input
-                    type="checkbox"
-                    checked={picked.includes(page.id)}
-                    onChange={(event) => {
-                      setPicked(event.target.checked ? [...picked, page.id] : picked.filter((id) => id !== page.id))
-                    }}
-                  />
-                  <img src={page.url} alt="" className="mini" />
-                </label>
-              ))}
-            </div>
-          ) : null}
-          {picked.length > 1 ? (
-            <label>
-              {t('slideshowScreen')}
-              <input type="number" min={3} max={300} value={seconds} onChange={(event) => setSeconds(Number(event.target.value) || 10)} />
-            </label>
-          ) : null}
-          <button
-            type="button"
-            onClick={() => {
-              if (!menuId) return
-              setError(null)
-              void api(`/api/screens/${screen.id}/show`, {
-                method: 'PUT',
-                body: JSON.stringify({ menuId, imageIds: picked, slideshowIntervalSec: seconds || 10 }),
-              })
-                .then(() => {
-                  setNotice(displayMode(t, menus.find((row) => row.id === menuId)?.mode ?? 'IMAGES', picked.length, seconds || 10))
-                  setOpen(false)
-                  return onSaved()
-                })
-                .catch((caught: unknown) => setError(explain(t, caught)))
-            }}
-          >
-            {t('save')}
-          </button>
-        </div>
+        <PlaylistForm
+          screen={screen}
+          menus={menus}
+          pages={pages}
+          t={t}
+          setError={setError}
+          setNotice={setNotice}
+          onSaved={async () => {
+            setOpen(false)
+            await onSaved()
+          }}
+        />
       ) : null}
     </article>
   )
@@ -935,42 +1004,9 @@ function ScreenView({
         </label>
         <button type="submit">{t('save')}</button>
       </form>
-      <label className="card">
-        {t('slideshowScreen')}
-        <input
-          type="number"
-          min={3}
-          max={300}
-          defaultValue={screen.slideshowIntervalSec || 10}
-          onBlur={(event) => {
-            const seconds = Number(event.target.value)
-            if (!Number.isInteger(seconds) || seconds < 3 || seconds > 300) return
-            void api(`/api/screens/${screen.id}`, {
-              method: 'PATCH',
-              body: JSON.stringify({ slideshowIntervalSec: seconds }),
-            }).catch((caught: unknown) => setError(explain(t, caught)))
-          }}
-        />
-      </label>
-      <label className="card">
-        {t('assign')}
-        <select
-          value={screen.menuId ?? ''}
-          onChange={(event) => {
-            void api(`/api/screens/${screen.id}`, {
-              method: 'PATCH',
-              body: JSON.stringify({ menuId: event.target.value || null }),
-            })
-              .then(() => reload())
-              .catch((caught: unknown) => setError(explain(t, caught)))
-          }}
-        >
-          <option value="">{t('none')}</option>
-          {menus.map((menu) => (
-            <option key={menu.id} value={menu.id}>{menu.name}</option>
-          ))}
-        </select>
-      </label>
+      <p className="muted">
+        {displayMode(t, pages.length > 0 ? 'IMAGES' : '', pages.length, screen.slideshowIntervalSec || 10)}
+      </p>
       {owner ? (
         <label className="card">
           {t('moveBranch')}
@@ -992,6 +1028,15 @@ function ScreenView({
         </label>
       ) : null}
       <section className="card grid">
+        <PlaylistForm
+          screen={screen}
+          menus={menus}
+          pages={pages}
+          t={t}
+          setError={setError}
+          setNotice={setNotice}
+          onSaved={reload}
+        />
         <h2>{t('screenPages')}</h2>
         {pages.length === 0 ? <p className="muted">{t('noPages')}</p> : null}
         {pages.map((page, index) => (

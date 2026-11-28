@@ -27,21 +27,23 @@ export async function publishScreenRow(deps: Deps, screen: ScreenRow, origin: st
   const menu = screen.menu_id
     ? await deps.db.get<MenuRow>('SELECT * FROM menus WHERE id = ?', [screen.menu_id])
     : undefined
-  const images = menu
-    ? menu.mode === 'IMAGES'
-      ? await deps.db.all<MenuImageRow & { place_order: number }>(
-          `SELECT i.*, p.sort_order AS place_order
-           FROM screen_images p
-           JOIN menu_images i ON i.id = p.image_id
-           WHERE p.screen_id = ? AND i.menu_id = ?
-           ORDER BY p.sort_order ASC, i.created_at ASC`,
-          [screen.id, menu.id],
-        )
-      : await deps.db.all<MenuImageRow>(
-          'SELECT * FROM menu_images WHERE menu_id = ? ORDER BY sort_order ASC, created_at ASC',
-          [menu.id],
-        )
-    : []
+  const playlist = await deps.db.all<MenuImageRow & { place_order: number }>(
+    `SELECT i.*, p.sort_order AS place_order
+     FROM screen_images p
+     JOIN menu_images i ON i.id = p.image_id
+     WHERE p.screen_id = ?
+     ORDER BY p.sort_order ASC, i.created_at ASC`,
+    [screen.id],
+  )
+  const images =
+    playlist.length > 0
+      ? playlist
+      : menu && menu.mode !== 'IMAGES'
+        ? await deps.db.all<MenuImageRow>(
+            'SELECT * FROM menu_images WHERE menu_id = ? ORDER BY sort_order ASC, created_at ASC',
+            [menu.id],
+          )
+        : []
   const items = menu
     ? await deps.db.all<MenuItemRow>(
         'SELECT * FROM menu_items WHERE menu_id = ? ORDER BY sort_order ASC, name ASC',
@@ -70,7 +72,7 @@ export async function publishScreenRow(deps: Deps, screen: ScreenRow, origin: st
       publicId: screen.public_id,
       name: screen.name,
       orientation: screen.orientation,
-      showQr: menu ? menu.show_qr === 1 : true,
+      showQr: playlist.length > 0 ? false : menu ? menu.show_qr === 1 : true,
       slideshowIntervalSec: screen.slideshow_interval_sec || 10,
     },
     menu:
@@ -78,8 +80,8 @@ export async function publishScreenRow(deps: Deps, screen: ScreenRow, origin: st
         ? {
             id: menu.id,
             name: menu.name,
-            mode: menu.mode,
-            slideshowIntervalSec: screen.slideshow_interval_sec || menu.slideshow_interval_sec,
+            mode: playlist.length > 0 ? 'IMAGES' : menu.mode,
+            slideshowIntervalSec: screen.slideshow_interval_sec || 10,
             title: menu.title,
             currency: menu.currency,
             accentColor: menu.accent_color,
@@ -93,7 +95,7 @@ export async function publishScreenRow(deps: Deps, screen: ScreenRow, origin: st
                 sortOrder: typeof placed.place_order === 'number' ? placed.place_order : index,
               }
             }),
-            items: items.map((item) => ({
+            items: (playlist.length > 0 ? [] : items).map((item) => ({
               id: item.id,
               category: item.category,
               name: item.name,
