@@ -20,7 +20,7 @@
     {
       "binding": "DB",
       "database_name": "vitrin",
-      "database_id": "00000000-0000-0000-0000-000000000000",
+      "database_id": "c36c5635-c905-4197-8979-3b3dd94b5e4d",
       "migrations_dir": "migrations"
     }
   ],
@@ -31,7 +31,7 @@
     }
   ],
   "vars": {
-    "SUPER_ADMIN_EMAIL": "cem@vitrin.local",
+    "SUPER_ADMIN_EMAIL": "cberkuzun@gmail.com",
     "SUPER_ADMIN_NAME": "Cem",
     "SEED_DEMO": "false",
     "POLL_INTERVAL_MS": "5000",
