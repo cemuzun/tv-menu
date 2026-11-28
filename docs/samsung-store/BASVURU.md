@@ -39,7 +39,7 @@ Sertifika üretmiyoruz ve uydurmuyoruz. Dosya sizin Certificate Manager çıktı
 5. Gizlilik adresi: `https://vitrin.cberkuzun.workers.dev/gizlilik`
 6. Destek e-postası: `[DESTEK E-POSTASI]`. Bunu siz yazın.
 7. Görseller `docs/samsung-store/` altındadır. Simge 512×423, saydam logo 1920×1080, arka plan 1920×1080, dört ekran görüntüsü 1920×1080 JPEG.
-8. Gizlilik sayfasındaki `[VERİ SORUMLUSU]` ve `[DESTEK E-POSTASI]` alanlarını başvurudan önce doldurun. Hangi şirket hesabı seçildiyse veri sorumlusu o olsun.
+8. Gizlilik sayfası dolduruldu: veri sorumlusu Cem Berk Uzun, destek `cberkuzun@gmail.com`, adres `https://vitrin.cberkuzun.workers.dev/gizlilik`.
 
 ## 4. İnceleme notu
 

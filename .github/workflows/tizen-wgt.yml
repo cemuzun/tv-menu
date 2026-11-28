@@ -37,7 +37,9 @@ jobs:
             echo "TIZEN_DISTRIBUTOR_P12_BASE64 and TIZEN_DISTRIBUTOR_PASSWORD are only for sideload. Samsung signs the store package with its own distributor certificate at publish."
             exit 0
           fi
-          curl -fsSL -o /tmp/tizen-web-cli.bin "https://download.tizen.org/sdk/Installer/tizen-studio_5.6/web-cli_Tizen_Studio_5.6_ubuntu-64.bin"
+          sudo apt-get update
+          sudo apt-get install -y gnome-keyring dbus-x11
+          curl -fsSL -o /tmp/tizen-web-cli.bin "https://download.tizen.org/sdk/Installer/tizen-studio_6.1/web-cli_Tizen_Studio_6.1_ubuntu-64.bin"
           chmod +x /tmp/tizen-web-cli.bin
           /tmp/tizen-web-cli.bin --accept-license "$HOME/tizen-studio"
           export PATH="$HOME/tizen-studio/tools/ide/bin:$HOME/tizen-studio/tools:$PATH"
@@ -45,7 +47,7 @@ jobs:
           if [ -n "$TIZEN_DISTRIBUTOR_P12_BASE64" ] && [ -n "$TIZEN_DISTRIBUTOR_PASSWORD" ]; then
             bash scripts/tizen-ci-sign.sh
           else
-            echo "Distributor certificate is not set. Sideload package skipped. Store package uses the author certificate only."
+            echo "Personal distributor certificate is not set. Sideload package skipped. The store package is signed with the author certificate and the SDK public distributor certificate."
           fi
           if gh release view --json tagName >/dev/null 2>&1; then
             TAG="$(gh release view --json tagName --jq .tagName)"
@@ -57,3 +59,9 @@ jobs:
             echo "No GitHub release exists yet, so the signed widget was not published."
             exit 1
           fi
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: vitrin-store-wgt
+          path: dist-pkg/vitrin-store.wgt
+          if-no-files-found: ignore

@@ -103,7 +103,7 @@ Kimliği yeniden göstermek için:
 
 ## 6. Açılışta kendiliğinden başlama
 
-Paket `background-support` ve Samsung `prelaunch.support` ile işaretlidir. Bu, uygulamanın arka planda kalmasına ve bazı modellerde önden hazırlanmasına yarar.
+Paket arka planda çalışmaz (`background-support="disable"`). Seller Office ön testi `enable` değerini kritik kusur sayar. Uygulama ön planda menüyü gösterir ve ekran koruyucuyu kapatmaya devam eder. `prelaunch.support` durur; bu, bazı modellerde uygulamanın önden hazırlanmasına yarar, arka plan izni değildir.
 
 Tüketici Samsung televizyonlarında yan yüklenen bir uygulamanın Android’deki gibi her soğuk açılışta kendiliğinden başlaması **garanti değildir**. Modelde varsa şunlara bakın:
 
