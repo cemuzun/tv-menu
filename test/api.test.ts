@@ -1,0 +1,273 @@
+import { readFileSync } from 'node:fs'
+import { createApp } from '../src/app.js'
+import type { Config } from '../src/types.js'
+import { openNodeDb } from '../src/db-node.js'
+import { MemoryMedia } from '../src/media.js'
+import { SCHEMA_SQL } from '../src/schema.js'
+import { describe, expect, test } from 'vitest'
+
+const PNG = Uint8Array.from(
+  atob('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=='),
+  (char) => char.charCodeAt(0),
+)
+
+function testConfig(overrides: Partial<Config> = {}): Config {
+  return {
+    jwtSecret: 'test-secret-which-is-long-enough-for-hmac',
+    superAdminEmail: 'cem@vitrin.local',
+    superAdminPassword: 'super-secret-1',
+    superAdminName: 'Cem',
+    seedDemo: false,
+    publicBaseUrl: 'http://tv.local',
+    r2PublicBaseUrl: null,
+    pollIntervalMs: 5000,
+    heartbeatMs: 45000,
+    cookieSecure: false,
+    ...overrides,
+  }
+}
+
+function makeApp(overrides: Partial<Config> = {}) {
+  return createApp({
+    db: openNodeDb(':memory:'),
+    media: new MemoryMedia(),
+    config: testConfig(overrides),
+  })
+}
+
+async function login(app: ReturnType<typeof makeApp>, email: string, password: string): Promise<string> {
+  const response = await app.request('/api/auth/login', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ email, password }),
+  })
+  expect(response.status).toBe(200)
+  const body = (await response.json()) as { token: string }
+  return body.token
+}
+
+describe('vitrin api', () => {
+  test('schema file matches the embedded SQL', () => {
+    const file = readFileSync(new URL('../migrations/0001_init.sql', import.meta.url), 'utf8')
+    expect(file.trim()).toBe(SCHEMA_SQL.trim())
+  })
+
+  test('health and super admin login, password is not stored raw', async () => {
+    const db = openNodeDb(':memory:')
+    const app = createApp({ db, media: new MemoryMedia(), config: testConfig() })
+    const health = await app.request('/api/health')
+    expect(health.status).toBe(200)
+    const token = await login(app, 'cem@vitrin.local', 'super-secret-1')
+    const row = await db.get<{ password_hash: string }>('SELECT password_hash FROM users WHERE email = ?', [
+      'cem@vitrin.local',
+    ])
+    expect(row?.password_hash.includes('super-secret-1')).toBe(false)
+    expect(row?.password_hash.startsWith('pbkdf2-sha256$')).toBe(true)
+    const me = await app.request('/api/auth/me', { headers: { authorization: `Bearer ${token}` } })
+    const body = (await me.json()) as { user: { role: string } }
+    expect(body.user.role).toBe('SUPER_ADMIN')
+  })
+
+  test('screen password edits a price and the TV manifest updates', async () => {
+    const app = makeApp()
+    const boot = await app.request('/api/player/bootstrap', { method: 'POST' })
+    expect(boot.status).toBe(200)
+    const created = (await boot.json()) as {
+      publicId: string
+      password: string
+      deviceToken: string
+      manifestUrl: string
+      editUrl: string
+      qrSvg: string
+    }
+    expect(created.publicId).toMatch(/^[A-Z2-9]{4}-[A-Z2-9]{4}$/)
+    expect(created.password).not.toBe(created.publicId)
+    expect(created.editUrl).toBe(`http://tv.local/tv/${created.publicId}`)
+    expect(created.qrSvg).toContain('<svg')
+    const qr = await app.request(`/api/player/qr.svg?publicId=${created.publicId}`)
+    expect(qr.status).toBe(200)
+    expect(qr.headers.get('content-type')).toContain('image/svg+xml')
+
+    const screenLogin = await app.request('/api/screen-auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ publicId: created.publicId.toLowerCase(), password: created.password }),
+    })
+    expect(screenLogin.status).toBe(200)
+    const session = (await screenLogin.json()) as { token: string; screen: { menuId: string } }
+    const auth = { authorization: `Bearer ${session.token}`, 'content-type': 'application/json' }
+
+    const added = await app.request(`/api/menus/${session.screen.menuId}/items`, {
+      method: 'POST',
+      headers: auth,
+      body: JSON.stringify({ category: 'Kahveler', name: 'Latte', price: '95,00' }),
+    })
+    expect(added.status).toBe(201)
+    const item = (await added.json()) as { item: { id: string; priceCents: number } }
+    expect(item.item.priceCents).toBe(9500)
+
+    const manifest1 = await (await app.request(new URL(created.manifestUrl).pathname)).json() as {
+      revision: string
+      menu: { items: Array<{ name: string; priceCents: number }> }
+    }
+    expect(manifest1.menu.items[0]?.name).toBe('Latte')
+    expect(manifest1.menu.items[0]?.priceCents).toBe(9500)
+
+    const patched = await app.request(`/api/menus/${session.screen.menuId}/items/${item.item.id}`, {
+      method: 'PATCH',
+      headers: auth,
+      body: JSON.stringify({ price: 110 }),
+    })
+    expect(patched.status).toBe(200)
+    const manifest2 = await (await app.request(new URL(created.manifestUrl).pathname)).json() as {
+      revision: string
+      menu: { items: Array<{ priceCents: number }> }
+    }
+    expect(manifest2.menu.items[0]?.priceCents).toBe(11000)
+    expect(manifest2.revision).not.toBe(manifest1.revision)
+
+    const beat = await app.request('/api/player/heartbeat', {
+      method: 'POST',
+      headers: { authorization: `Device ${created.deviceToken}` },
+    })
+    expect(beat.status).toBe(200)
+    const wrong = await app.request('/api/screen-auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ publicId: created.publicId, password: 'WRONG-PASS' }),
+    })
+    expect(wrong.status).toBe(401)
+  })
+
+  test('businesses are isolated and a subscription pause clears the TV menu', async () => {
+    const app = makeApp()
+    const superToken = await login(app, 'cem@vitrin.local', 'super-secret-1')
+    const signup = async (email: string, businessName: string) => {
+      const response = await app.request('/api/auth/signup', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ email, password: 'password1', name: 'Owner', businessName }),
+      })
+      expect(response.status).toBe(200)
+      return (await response.json()) as { token: string }
+    }
+    const cafeA = await signup('a@cafe.test', 'Kafe A')
+    const cafeB = await signup('b@cafe.test', 'Kafe B')
+
+    const createdA = await app.request('/api/menus', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${cafeA.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Gizli menü' }),
+    })
+    expect(createdA.status).toBe(201)
+    const menuA = (await createdA.json()) as { menu: { id: string } }
+
+    const peek = await app.request(`/api/menus/${menuA.menu.id}`, {
+      headers: { authorization: `Bearer ${cafeB.token}` },
+    })
+    expect(peek.status).toBe(404)
+
+    const boot = await app.request('/api/player/bootstrap', { method: 'POST' })
+    const screen = (await boot.json()) as { publicId: string; password: string; manifestUrl: string }
+    const claimA = await app.request('/api/screens/claim', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${cafeA.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ publicId: screen.publicId, password: screen.password, name: 'Salon' }),
+    })
+    expect(claimA.status).toBe(200)
+    const claimB = await app.request('/api/screens/claim', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${cafeB.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ publicId: screen.publicId, password: screen.password }),
+    })
+    expect(claimB.status).toBe(409)
+
+    const listB = await app.request('/api/screens', { headers: { authorization: `Bearer ${cafeB.token}` } })
+    const listed = (await listB.json()) as { screens: Array<{ publicId: string }> }
+    expect(listed.screens.some((row) => row.publicId === screen.publicId)).toBe(false)
+
+    const businesses = await app.request('/api/businesses', {
+      headers: { authorization: `Bearer ${superToken}` },
+    })
+    const all = (await businesses.json()) as { businesses: Array<{ id: string; name: string; active: boolean }> }
+    const businessA = all.businesses.find((row) => row.name === 'Kafe A')
+    expect(businessA?.active).toBe(true)
+    if (!businessA) throw new Error('missing business')
+
+    const paused = await app.request(`/api/businesses/${businessA.id}`, {
+      method: 'PATCH',
+      headers: { authorization: `Bearer ${superToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ active: false }),
+    })
+    expect(paused.status).toBe(200)
+    const manifest = (await (await app.request(new URL(screen.manifestUrl).pathname)).json()) as {
+      suspended: boolean
+      menu: unknown
+    }
+    expect(manifest.suspended).toBe(true)
+    expect(manifest.menu).toBeNull()
+
+    const denied = await app.request('/api/businesses', { headers: { authorization: `Bearer ${cafeA.token}` } })
+    expect(denied.status).toBe(403)
+  })
+
+  test('image upload is published to the screen and a foreign screen cannot change it', async () => {
+    const app = makeApp()
+    const boot = await (await app.request('/api/player/bootstrap', { method: 'POST' })).json() as {
+      publicId: string
+      password: string
+      manifestUrl: string
+    }
+    const other = await (await app.request('/api/player/bootstrap', { method: 'POST' })).json() as {
+      password: string
+      publicId: string
+    }
+    const session = (await (
+      await app.request('/api/screen-auth/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ publicId: boot.publicId, password: boot.password }),
+      })
+    ).json()) as { token: string; screen: { menuId: string; id: string } }
+    const otherSession = (await (
+      await app.request('/api/screen-auth/login', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ publicId: other.publicId, password: other.password }),
+      })
+    ).json()) as { token: string }
+
+    const form = new FormData()
+    form.set('file', new File([PNG], 'dot.png', { type: 'image/png' }))
+    const uploaded = await app.request(`/api/menus/${session.screen.menuId}/images`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${session.token}` },
+      body: form,
+    })
+    expect(uploaded.status).toBe(201)
+    const saved = (await uploaded.json()) as { image: { url: string } }
+    const image = await app.request(new URL(saved.image.url).pathname)
+    expect(image.status).toBe(200)
+    expect(image.headers.get('content-type')).toBe('image/png')
+
+    const switched = await app.request(`/api/menus/${session.screen.menuId}`, {
+      method: 'PATCH',
+      headers: { authorization: `Bearer ${session.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ mode: 'IMAGES', slideshowIntervalSec: 8 }),
+    })
+    expect(switched.status).toBe(200)
+    const manifest = (await (await app.request(new URL(boot.manifestUrl).pathname)).json()) as {
+      menu: { mode: string; images: Array<{ url: string }>; slideshowIntervalSec: number }
+    }
+    expect(manifest.menu.mode).toBe('IMAGES')
+    expect(manifest.menu.slideshowIntervalSec).toBe(8)
+    expect(manifest.menu.images).toHaveLength(1)
+
+    const blocked = await app.request(`/api/menus/${session.screen.menuId}/items`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${otherSession.token}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Nope', price: 1 }),
+    })
+    expect(blocked.status).toBe(404)
+  })
+})

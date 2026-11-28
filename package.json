@@ -1,0 +1,40 @@
+{
+  "name": "vitrin",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "tsx watch src/index.node.ts",
+    "dev:admin": "vite --config admin/vite.config.ts",
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.admin.json --noEmit && vite build --config admin/vite.config.ts && node scripts/sync-player.mjs",
+    "start": "node dist/index.node.js",
+    "test": "vitest run",
+    "check": "tsc -p tsconfig.json --noEmit && vitest run",
+    "sync-player": "node scripts/sync-player.mjs",
+    "package:wgt": "bash scripts/build-wgt.sh",
+    "db:migrate:local": "wrangler d1 execute vitrin --local --file=./migrations/0001_init.sql",
+    "db:migrate:remote": "wrangler d1 execute vitrin --remote --file=./migrations/0001_init.sql"
+  },
+  "dependencies": {
+    "@hono/node-server": "^1.19.6",
+    "hono": "^4.10.7",
+    "qrcode-generator": "^2.0.4"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261128.0",
+    "@types/node": "^22.19.1",
+    "@types/react": "^19.2.7",
+    "@types/react-dom": "^19.2.3",
+    "@vitejs/plugin-react": "^4.7.0",
+    "react": "^19.2.0",
+    "react-dom": "^19.2.0",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.1",
+    "vitest": "^3.2.4",
+    "wrangler": "^4.50.0"
+  }
+}

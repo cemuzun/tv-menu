@@ -1,0 +1,144 @@
+import type { Context, Hono } from 'hono'
+import { assertScreenAccess, requireAuth, requireOwner, requireSuper } from '../access.js'
+import { normalizeCode, verifyPassword } from '../crypto.js'
+import { originOf, type AppVars, type Deps } from '../deps.js'
+import { HttpError } from '../http.js'
+import { publishRemoved, publishScreenById } from '../publish.js'
+import { screenJson } from '../present.js'
+import type { AuthToken, MenuRow, ScreenRow } from '../types.js'
+import { asObject, optionalString, orientationOf, requiredString } from '../validate.js'
+
+async function readJson(c: Context): Promise<Record<string, unknown>> {
+  try {
+    return asObject(await c.req.json())
+  } catch (error) {
+    if (error instanceof HttpError) throw error
+    throw new HttpError(400, 'Expected JSON', 'BAD_JSON')
+  }
+}
+
+async function withMenuName(deps: Deps, screen: ScreenRow) {
+  const menuName = screen.menu_id
+    ? ((await deps.db.get<{ name: string }>('SELECT name FROM menus WHERE id = ?', [screen.menu_id]))?.name ?? null)
+    : null
+  return screenJson(screen, menuName)
+}
+
+function canList(auth: AuthToken): boolean {
+  return auth.typ === 'screen' || auth.typ === 'user'
+}
+
+export function registerScreens(app: Hono<{ Variables: AppVars }>, deps: Deps): void {
+  app.get('/api/screens', async (c) => {
+    const auth = requireAuth(c.get('auth'))
+    if (!canList(auth)) throw new HttpError(403, 'Forbidden', 'FORBIDDEN')
+    let rows: ScreenRow[] = []
+    if (auth.typ === 'screen') {
+      const screen = await deps.db.get<ScreenRow>('SELECT * FROM screens WHERE id = ?', [auth.sub])
+      rows = screen ? [screen] : []
+    } else if (auth.role === 'SUPER_ADMIN') {
+      rows = await deps.db.all<ScreenRow>('SELECT * FROM screens ORDER BY created_at DESC')
+    } else if (auth.businessId) {
+      rows = await deps.db.all<ScreenRow>('SELECT * FROM screens WHERE business_id = ? ORDER BY created_at DESC', [
+        auth.businessId,
+      ])
+    }
+    const screens = []
+    for (const screen of rows) {
+      const business = screen.business_id
+        ? await deps.db.get<{ name: string }>('SELECT name FROM businesses WHERE id = ?', [screen.business_id])
+        : undefined
+      screens.push({ ...(await withMenuName(deps, screen)), businessName: business?.name ?? null })
+    }
+    return c.json({ screens })
+  })
+
+  app.post('/api/screens/claim', async (c) => {
+    const owner = requireOwner(c.get('auth'))
+    const body = await readJson(c)
+    const publicId = normalizeCode(requiredString(body, 'publicId', 20))
+    const password = requiredString(body, 'password', 20)
+    if (!publicId) throw new HttpError(401, 'Screen ID or password is wrong', 'BAD_LOGIN')
+    const screen = await deps.db.get<ScreenRow>('SELECT * FROM screens WHERE public_id = ?', [publicId])
+    const ok = screen ? await verifyPassword(password, screen.password_hash, deps.config.jwtSecret) : false
+    if (!screen || !ok) throw new HttpError(401, 'Screen ID or password is wrong', 'BAD_LOGIN')
+    if (screen.business_id && screen.business_id !== owner.businessId) {
+      throw new HttpError(409, 'This screen is already registered to another business', 'ALREADY_CLAIMED')
+    }
+    const now = new Date().toISOString()
+    const name = optionalString(body, 'name', 60)
+    await deps.db.run('UPDATE screens SET business_id = ?, name = ?, updated_at = ? WHERE id = ?', [
+      owner.businessId,
+      name && name.length > 0 ? name : screen.name,
+      now,
+      screen.id,
+    ])
+    if (screen.menu_id) {
+      await deps.db.run('UPDATE menus SET business_id = ? WHERE id = ? AND business_id IS NULL', [
+        owner.businessId,
+        screen.menu_id,
+      ])
+    }
+    await publishScreenById(deps, screen.id, originOf(c, deps.config))
+    const updated = await deps.db.get<ScreenRow>('SELECT * FROM screens WHERE id = ?', [screen.id])
+    if (!updated) throw new HttpError(404, 'Screen not found', 'NOT_FOUND')
+    return c.json({ screen: await withMenuName(deps, updated) })
+  })
+
+  app.patch('/api/screens/:id', async (c) => {
+    const screen = await assertScreenAccess(deps.db, c.get('auth'), c.req.param('id'))
+    const body = await readJson(c)
+    const name = optionalString(body, 'name', 60)
+    const orientation = body.orientation === undefined ? undefined : orientationOf(body.orientation)
+    let menuId = screen.menu_id
+    if (body.menuId === null) menuId = null
+    if (typeof body.menuId === 'string') {
+      const auth = c.get('auth')
+      if (!auth || auth.typ !== 'user') throw new HttpError(403, 'Only the business account can assign menus', 'FORBIDDEN')
+      const menu = await deps.db.get<MenuRow>('SELECT * FROM menus WHERE id = ?', [body.menuId])
+      if (!menu || menu.business_id !== screen.business_id) throw new HttpError(404, 'Menu not found', 'NOT_FOUND')
+      menuId = menu.id
+    }
+    const now = new Date().toISOString()
+    await deps.db.run('UPDATE screens SET name = ?, orientation = ?, menu_id = ?, updated_at = ? WHERE id = ?', [
+      name && name.length > 0 ? name : screen.name,
+      orientation ?? screen.orientation,
+      menuId,
+      now,
+      screen.id,
+    ])
+    await publishScreenById(deps, screen.id, originOf(c, deps.config))
+    const updated = await deps.db.get<ScreenRow>('SELECT * FROM screens WHERE id = ?', [screen.id])
+    if (!updated) throw new HttpError(404, 'Screen not found', 'NOT_FOUND')
+    return c.json({ screen: await withMenuName(deps, updated) })
+  })
+
+  app.delete('/api/screens/:id', async (c) => {
+    const auth = c.get('auth')
+    const screen = await assertScreenAccess(deps.db, auth, c.req.param('id'))
+    if (!auth || auth.typ === 'screen') throw new HttpError(403, 'The business account removes screens', 'FORBIDDEN')
+    if (auth.role !== 'SUPER_ADMIN') requireOwner(auth)
+    await deps.db.run('DELETE FROM screens WHERE id = ?', [screen.id])
+    await publishRemoved(deps, screen.public_id, originOf(c, deps.config))
+    return c.json({ ok: true })
+  })
+
+  app.get('/api/admin/screens', async (c) => {
+    requireSuper(c.get('auth'))
+    const rows = await deps.db.all<ScreenRow>('SELECT * FROM screens ORDER BY created_at DESC')
+    const screens = []
+    for (const screen of rows) {
+      const business = screen.business_id
+        ? await deps.db.get<{ name: string; active: number }>('SELECT name, active FROM businesses WHERE id = ?', [
+            screen.business_id,
+          ])
+        : undefined
+      screens.push({
+        ...(await withMenuName(deps, screen)),
+        businessName: business?.name ?? null,
+        businessActive: business ? business.active === 1 : null,
+      })
+    }
+    return c.json({ screens })
+  })
+}
