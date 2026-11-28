@@ -793,6 +793,103 @@ describe('vitrin api', () => {
     expect(gone.status).toBe(404)
   })
 
+  test('a branch assignment fills every screen and a password reset cannot touch the super admin', async () => {
+    const app = makeApp()
+    const signup = await app.request('/api/auth/signup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'owner@show.test', password: 'password1', name: 'Owner', businessName: 'Show' }),
+    })
+    const cafe = (await signup.json()) as { token: string }
+    const headers = { authorization: `Bearer ${cafe.token}`, 'content-type': 'application/json' }
+    const branch = (await (
+      await app.request('/api/branches', { method: 'POST', headers, body: JSON.stringify({ name: 'Herlev' }) })
+    ).json()) as { branch: { id: string } }
+    const boot = async (name: string) => {
+      const created = (await (await app.request('/api/player/bootstrap', { method: 'POST' })).json()) as {
+        publicId: string
+        password: string
+        manifestUrl: string
+      }
+      const claimed = await app.request('/api/screens/claim', {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ publicId: created.publicId, password: created.password, name, branchId: branch.branch.id }),
+      })
+      const screen = ((await claimed.json()) as { screen: { id: string } }).screen
+      return { ...created, id: screen.id }
+    }
+    const first = await boot('TV1')
+    const second = await boot('TV2')
+    const menu = (await (
+      await app.request('/api/menus', { method: 'POST', headers, body: JSON.stringify({ name: 'Boards', mode: 'IMAGES' }) })
+    ).json()) as { menu: { id: string } }
+    const form = new FormData()
+    form.set('file', new File([PNG], 'one.png', { type: 'image/png' }))
+    const image = ((await (
+      await app.request(`/api/menus/${menu.menu.id}/images`, { method: 'POST', headers: { authorization: `Bearer ${cafe.token}` }, body: form })
+    ).json()) as { image: { id: string } }).image
+    const assigned = await app.request(`/api/branches/${branch.branch.id}/assign`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ menuId: menu.menu.id }),
+    })
+    expect(assigned.status).toBe(200)
+    const assignedBody = (await assigned.json()) as { updated: number; screens: Array<{ pageCount: number }> }
+    expect(assignedBody.updated).toBe(2)
+    expect(assignedBody.screens.every((row) => row.pageCount === 1)).toBe(true)
+    const narrowed = await app.request(`/api/screens/${first.id}/show`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ menuId: menu.menu.id, imageIds: [], slideshowIntervalSec: 12 }),
+    })
+    expect(narrowed.status).toBe(200)
+    const manifest = (await (await app.request(new URL(first.manifestUrl).pathname)).json()) as {
+      menu: { images: unknown[]; slideshowIntervalSec: number }
+    }
+    expect(manifest.menu.images).toHaveLength(0)
+    expect(manifest.menu.slideshowIntervalSec).toBe(12)
+    const other = (await (await app.request(new URL(second.manifestUrl).pathname)).json()) as { menu: { images: Array<{ id: string }> } }
+    expect(other.menu.images.map((row) => row.id)).toEqual([image.id])
+
+    const superToken = await login(app, 'cem@vitrin.local', 'super-secret-1')
+    const me = (await (await app.request('/api/auth/me', { headers })).json()) as { user: { id: string; businessId: string } }
+    const reset = await app.request(`/api/users/${me.user.id}/password`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${superToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ password: 'password2' }),
+    })
+    expect(reset.status).toBe(200)
+    expect(JSON.stringify(await reset.json())).not.toContain('password_hash')
+    const oldOwner = await app.request('/api/auth/login', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'owner@show.test', password: 'password1' }),
+    })
+    expect(oldOwner.status).toBe(401)
+    const superUser = (await (await app.request('/api/auth/me', { headers: { authorization: `Bearer ${superToken}` } })).json()) as {
+      user: { id: string }
+    }
+    const blocked = await app.request(`/api/users/${superUser.user.id}/password`, {
+      method: 'POST',
+      headers: { authorization: `Bearer ${superToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ password: 'password2' }),
+    })
+    expect(blocked.status).toBe(403)
+    const renamed = await app.request(`/api/users/${me.user.id}`, {
+      method: 'PATCH',
+      headers: { authorization: `Bearer ${superToken}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'owner2@show.test' }),
+    })
+    expect(renamed.status).toBe(200)
+    const listed = (await (
+      await app.request('/api/businesses', { headers: { authorization: `Bearer ${superToken}` } })
+    ).json()) as { businesses: Array<{ name: string; screenCount: number; ownerEmail: string | null }> }
+    const show = listed.businesses.find((row) => row.name === 'Show')
+    expect(show?.screenCount).toBe(2)
+    expect(show?.ownerEmail).toBe('owner2@show.test')
+  })
+
   test('publishing notifies the screen hub', async () => {
     const notes: string[] = []
     const app = createApp({

@@ -2,6 +2,95 @@ import { useState, type FormEvent } from 'react'
 import { api } from '../api'
 import { Banner, explain } from '../ui'
 
+export function ResetPassword({
+  userId,
+  t,
+  onDone,
+  setError,
+}: {
+  userId: string
+  t: (key: string) => string
+  onDone: () => void
+  setError: (value: string | null) => void
+}) {
+  const [open, setOpen] = useState(false)
+  if (!open) {
+    return (
+      <button
+        type="button"
+        className="secondary"
+        onClick={() => {
+          if (!window.confirm(t('resetPasswordConfirm'))) return
+          setOpen(true)
+        }}
+      >
+        {t('resetPassword')}
+      </button>
+    )
+  }
+  return (
+    <form
+      className="row"
+      onSubmit={(event) => {
+        event.preventDefault()
+        const password = String(new FormData(event.currentTarget).get('password') || '')
+        setError(null)
+        void api(`/api/users/${userId}/password`, { method: 'POST', body: JSON.stringify({ password }) })
+          .then(() => {
+            setOpen(false)
+            onDone()
+          })
+          .catch((caught: unknown) => setError(explain(t, caught)))
+      }}
+    >
+      <input name="password" type="text" minLength={8} required placeholder={t('newUserPassword')} aria-label={t('newUserPassword')} />
+      <button type="submit">{t('save')}</button>
+    </form>
+  )
+}
+
+export function EmailEdit({
+  userId,
+  email,
+  t,
+  onDone,
+  setError,
+}: {
+  userId: string
+  email: string
+  t: (key: string) => string
+  onDone: () => void
+  setError: (value: string | null) => void
+}) {
+  const [open, setOpen] = useState(false)
+  if (!open) {
+    return (
+      <button type="button" className="secondary" onClick={() => setOpen(true)}>
+        {t('editEmail')}
+      </button>
+    )
+  }
+  return (
+    <form
+      className="row"
+      onSubmit={(event) => {
+        event.preventDefault()
+        const next = String(new FormData(event.currentTarget).get('email') || '')
+        setError(null)
+        void api(`/api/users/${userId}`, { method: 'PATCH', body: JSON.stringify({ email: next }) })
+          .then(() => {
+            setOpen(false)
+            onDone()
+          })
+          .catch((caught: unknown) => setError(explain(t, caught)))
+      }}
+    >
+      <input name="email" type="email" required defaultValue={email} aria-label={t('ownerEmail')} />
+      <button type="submit">{t('save')}</button>
+    </form>
+  )
+}
+
 export function PasswordForm({
   t,
   mode,

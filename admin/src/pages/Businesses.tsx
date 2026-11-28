@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, type Branch, type Screen } from '../api'
+import { EmailEdit, ResetPassword } from './Password'
 import { Banner, explain, formatSeen } from '../ui'
 import { useI18n } from '../i18n'
 
@@ -7,6 +8,7 @@ type Business = {
   id: string
   name: string
   active: boolean
+  ownerId: string | null
   ownerEmail: string | null
   ownerName: string | null
   screenCount: number
@@ -139,8 +141,13 @@ export function Businesses({ t, go }: { t: (key: string) => string; go: (to: str
             {rows.map((business) => (
               <tr key={business.id}>
                 <td>{business.name}</td>
-                <td>{business.ownerEmail}</td>
-                <td>{business.screenCount}</td>
+                <td>
+                  <div className="grid">
+                    <span>{business.ownerEmail}</span>
+                    {business.ownerId ? <EmailEdit userId={business.ownerId} email={business.ownerEmail ?? ''} t={t} onDone={() => void load()} setError={setError} /> : null}
+                  </div>
+                </td>
+                <td>{business.screenCount} {t('screensCount')}</td>
                 <td>
                   <div className="row">
                     <button type="button" onClick={() => go(`/app/businesses/${business.id}`)}>
@@ -149,6 +156,9 @@ export function Businesses({ t, go }: { t: (key: string) => string; go: (to: str
                     <button type="button" className="secondary" onClick={() => void toggle(business)}>
                       {business.active ? t('disable') : t('enable')}
                     </button>
+                    {business.ownerId ? (
+                      <ResetPassword userId={business.ownerId} t={t} onDone={() => void load()} setError={setError} />
+                    ) : null}
                   </div>
                 </td>
               </tr>
