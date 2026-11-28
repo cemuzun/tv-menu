@@ -24,6 +24,7 @@ export function MenuEditor({
   const [drafts, setDrafts] = useState<Record<string, { category: string; name: string; description: string; price: string; available: boolean }>>({})
   const [picks, setPicks] = useState<Record<string, string[]>>({})
   const [dragOver, setDragOver] = useState(false)
+  const [mode, setMode] = useState<'IMAGES' | 'TEMPLATE'>('TEMPLATE')
   const branchId = new URLSearchParams(window.location.search).get('branch') || ''
   const focusPages = new URLSearchParams(window.location.search).get('focus') === 'pages'
 
@@ -44,6 +45,7 @@ export function MenuEditor({
     const chosen: Record<string, string[]> = {}
     for (const image of body.images) chosen[image.id] = image.screenIds ?? []
     setPicks(chosen)
+    setMode(body.menu.mode)
   }
 
   useEffect(() => {
@@ -56,19 +58,24 @@ export function MenuEditor({
     const form = new FormData(event.currentTarget)
     setError(null)
     try {
+      const chosen = form.get('mode') === 'IMAGES' ? 'IMAGES' : 'TEMPLATE'
+      const seconds = Number(form.get('slideshowIntervalSec'))
+      const payload: Record<string, unknown> = {
+        name: String(form.get('name') || detail.menu.name),
+        mode: chosen,
+        slideshowIntervalSec: Number.isInteger(seconds) && seconds >= 3 ? seconds : 10,
+      }
+      if (chosen === 'TEMPLATE') {
+        payload.title = String(form.get('title') || '')
+        payload.currency = String(form.get('currency') || detail.menu.currency)
+        payload.showQr = form.get('showQr') === 'on'
+        payload.accentColor = String(form.get('accentColor') || detail.menu.accentColor)
+        payload.backgroundColor = String(form.get('backgroundColor') || detail.menu.backgroundColor)
+        payload.textColor = String(form.get('textColor') || detail.menu.textColor)
+      }
       await api(`/api/menus/${menuId}`, {
         method: 'PATCH',
-        body: JSON.stringify({
-          name: String(form.get('name') || ''),
-          title: String(form.get('title') || ''),
-          mode: String(form.get('mode') || detail.menu.mode),
-          slideshowIntervalSec: Number(form.get('slideshowIntervalSec') || detail.menu.slideshowIntervalSec),
-          currency: String(form.get('currency') || detail.menu.currency),
-          showQr: form.get('showQr') === 'on',
-          accentColor: String(form.get('accentColor') || detail.menu.accentColor),
-          backgroundColor: String(form.get('backgroundColor') || detail.menu.backgroundColor),
-          textColor: String(form.get('textColor') || detail.menu.textColor),
-        }),
+        body: JSON.stringify(payload),
       })
       if (screen) {
         await api(`/api/screens/${screen.id}`, {
@@ -226,19 +233,7 @@ export function MenuEditor({
       </div>
       <Banner message={error} />
       {screenCount > 1 ? <p className="banner">{t('sharedMenu')}</p> : null}
-      {focusPages ? (
-        <p>
-          <button
-            type="button"
-            className="secondary"
-            onClick={() => go(window.location.pathname + window.location.search.replace(/([?&])focus=pages&?/, '$1').replace(/[?&]$/, ''))}
-          >
-            {t('menuSettings')}
-          </button>
-        </p>
-      ) : null}
-      {focusPages ? null : (
-      <form className="card grid" key={menu.updatedAt} onSubmit={(event) => void saveMenu(event)}>
+      <form className="card grid" key={`${menu.updatedAt}-${mode}`} onSubmit={(event) => void saveMenu(event)}>
         {screen ? (
           <div className="grid two">
             <label>
@@ -258,58 +253,61 @@ export function MenuEditor({
             </label>
           </div>
         ) : null}
-        <div className="grid two">
-          <label>
-            {t('menuName')}
-            <input name="name" defaultValue={menu.name} required />
-          </label>
-          <label>
-            {t('title')}
-            <input name="title" defaultValue={menu.title} />
-          </label>
-        </div>
-        <div className="grid two">
-          <label>
-            {t('modeImages')} / {t('modeTemplate')}
-            <select name="mode" defaultValue={menu.mode}>
-              <option value="TEMPLATE">{t('modeTemplate')}</option>
-              <option value="IMAGES">{t('modeImages')}</option>
-            </select>
-          </label>
-          <label>
-            {t('slideshow')}
-            <input name="slideshowIntervalSec" type="number" min={3} max={300} defaultValue={screen?.slideshowIntervalSec || menu.slideshowIntervalSec} />
-          </label>
-        </div>
-        <div className="grid two">
-          <label>
-            {t('currency')}
-            <input name="currency" defaultValue={menu.currency} />
-          </label>
-          <label className="check">
-            <input name="showQr" type="checkbox" defaultChecked={menu.showQr} />
-            {t('showQr')}
-          </label>
-        </div>
-        <div className="grid two">
-          <label>
-            Accent
-            <input name="accentColor" type="color" defaultValue={menu.accentColor} />
-          </label>
-          <label>
-            Background
-            <input name="backgroundColor" type="color" defaultValue={menu.backgroundColor} />
-          </label>
-        </div>
         <label>
-          Text
-          <input name="textColor" type="color" defaultValue={menu.textColor} />
+          {t('menuName')}
+          <input name="name" defaultValue={menu.name} required />
         </label>
+        <label>
+          {t('modeImages')} / {t('modeTemplate')}
+          <select
+            name="mode"
+            value={mode}
+            onChange={(event) => setMode(event.target.value === 'IMAGES' ? 'IMAGES' : 'TEMPLATE')}
+          >
+            <option value="TEMPLATE">{t('modeTemplate')}</option>
+            <option value="IMAGES">{t('menuTypeImages')}</option>
+          </select>
+        </label>
+        <label>
+          {t('slideshow')}
+          <input name="slideshowIntervalSec" type="number" min={3} max={300} defaultValue={menu.slideshowIntervalSec || 10} />
+        </label>
+        {mode === 'TEMPLATE' ? (
+          <>
+            <label>
+              {t('title')}
+              <input name="title" defaultValue={menu.title} />
+            </label>
+            <div className="grid two">
+              <label>
+                {t('currency')}
+                <input name="currency" defaultValue={menu.currency} />
+              </label>
+              <label className="check">
+                <input name="showQr" type="checkbox" defaultChecked={menu.showQr} />
+                {t('showQr')}
+              </label>
+            </div>
+            <div className="grid two">
+              <label>
+                {t('accentColor')}
+                <input name="accentColor" type="color" defaultValue={menu.accentColor} />
+              </label>
+              <label>
+                {t('backgroundColor')}
+                <input name="backgroundColor" type="color" defaultValue={menu.backgroundColor} />
+              </label>
+            </div>
+            <label>
+              {t('textColorLabel')}
+              <input name="textColor" type="color" defaultValue={menu.textColor} />
+            </label>
+          </>
+        ) : null}
         <button type="submit">{t('save')}</button>
       </form>
-      )}
 
-      {menu.mode === 'TEMPLATE' && !focusPages ? (
+      {mode === 'TEMPLATE' && !focusPages ? (
         <section className="card grid">
           <h2>{t('modeTemplate')}</h2>
           <p className="muted">{t('itemsHelp')}</p>

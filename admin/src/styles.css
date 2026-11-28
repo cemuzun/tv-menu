@@ -216,6 +216,7 @@ h3 { margin: 0 0 8px; }
 }
 .step strong { font-family: Fraunces, Georgia, serif; font-size: 28px; letter-spacing: -0.03em; }
 .step .go { color: #c24d2c; font-weight: 700; }
+.mini { width: 72px; height: 48px; object-fit: contain; background: #1c1612; border-radius: 8px; }
 button.block, .block { width: 100%; min-height: 52px; font-size: 18px; }
 
 table { width: 100%; border-collapse: collapse; }

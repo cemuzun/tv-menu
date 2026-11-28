@@ -3,6 +3,7 @@ import { assertScreenAccess, loadScreen, requireAuth, requireOwner, requireUser,
 import { hashPassword, normalizeCode } from '../crypto.js'
 import { guardScreenPassword } from '../lockout.js'
 import { imageUrl, originOf, type AppVars, type Deps } from '../deps.js'
+import { showMenuOnScreens } from '../show.js'
 import { HttpError } from '../http.js'
 import { publishRemoved, publishScreenById } from '../publish.js'
 import { screenJson } from '../present.js'
@@ -145,6 +146,25 @@ export function registerScreens(app: Hono<{ Variables: AppVars }>, deps: Deps): 
     await deps.db.run('UPDATE screens SET updated_at = ? WHERE id = ?', [now, screen.id])
     await publishScreenById(deps, screen.id, originOf(c, deps.config))
     return c.json({ ok: true })
+  })
+
+  app.put('/api/screens/:id/show', async (c) => {
+    const auth = c.get('auth')
+    const screen = await assertScreenAccess(deps.db, c.get('auth'), c.req.param('id'))
+    if (!auth || auth.typ !== 'user') throw new HttpError(403, 'The business account chooses what a screen shows', 'FORBIDDEN')
+    if (auth.role === 'BRANCH_MANAGER' && auth.branchId !== screen.branch_id) {
+      throw new HttpError(403, 'You can update screens only in your branch', 'FORBIDDEN')
+    }
+    const body = await readJson(c)
+    const menuId = requiredString(body, 'menuId', 80)
+    const menu = await deps.db.get<{ id: string; business_id: string | null }>('SELECT id, business_id FROM menus WHERE id = ?', [menuId])
+    if (!menu || (screen.business_id && menu.business_id !== screen.business_id)) {
+      throw new HttpError(404, 'Menu not found', 'NOT_FOUND')
+    }
+    const interval = body.slideshowIntervalSec === undefined ? null : screenIntervalOf(body.slideshowIntervalSec)
+    const imageIds = Array.isArray(body.imageIds) ? body.imageIds.filter((id): id is string => typeof id === 'string') : null
+    const shown = await showMenuOnScreens(deps, [screen.id], menu.id, originOf(c, deps.config), { imageIds, interval })
+    return c.json({ screen: shown[0] ?? null })
   })
 
   app.post('/api/screens/:id/password', async (c) => {

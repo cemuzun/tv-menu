@@ -1,6 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, type Account, type Branch, type Menu, type Screen } from '../api'
 import type { Lang } from '../i18n'
+import { ResetPassword } from './Password'
 import { Banner, explain, formatSeen } from '../ui'
 
 type View = 'business' | 'branch' | 'screen'
@@ -82,13 +83,18 @@ export function Dashboard({
     setScreens(screenBody.screens)
     setMenus(menuBody.menus)
     setBranches(branchBody.branches)
-    if (me.role === 'SUPER_ADMIN' && businessId) {
-      const [businessBody, userBody] = await Promise.all([
-        api<{ businesses: BusinessInfo[] }>('/api/businesses'),
-        api<{ users: Person[] }>(`/api/businesses/${businessId}/users`),
-      ])
-      setBusiness(businessBody.businesses.find((row) => row.id === businessId) ?? null)
-      setUsers(userBody.users)
+    const peopleBusiness = businessId || (me.role === 'OWNER' ? me.businessId ?? undefined : undefined)
+    if (peopleBusiness && me.role !== 'BRANCH_MANAGER') {
+      const jobs: Array<Promise<unknown>> = [api<{ users: Person[] }>(`/api/businesses/${peopleBusiness}/users`)]
+      if (me.role === 'SUPER_ADMIN') jobs.unshift(api<{ businesses: BusinessInfo[] }>('/api/businesses'))
+      const bodies = await Promise.all(jobs)
+      if (me.role === 'SUPER_ADMIN') {
+        const businessBody = bodies[0] as { businesses: BusinessInfo[] }
+        setBusiness(businessBody.businesses.find((row) => row.id === businessId) ?? null)
+        setUsers((bodies[1] as { users: Person[] }).users)
+      } else {
+        setUsers((bodies[0] as { users: Person[] }).users)
+      }
     }
   }
 
@@ -429,7 +435,7 @@ function BusinessView({
           ))}
         </section>
       ) : null}
-      {me.role === 'SUPER_ADMIN' && users.length > 0 ? (
+      {me.role !== 'BRANCH_MANAGER' && users.length > 0 ? (
         <section className="grid">
           <h2>{t('users')}</h2>
           <div className="card">
@@ -437,6 +443,9 @@ function BusinessView({
               <div className="row" key={user.id} style={{ justifyContent: 'space-between' }}>
                 <span>{user.name}</span>
                 <span className="meta">{user.email} · {user.role}</span>
+                {user.role !== 'SUPER_ADMIN' && (me.role === 'SUPER_ADMIN' || user.role === 'BRANCH_MANAGER') ? (
+                  <ResetPassword userId={user.id} t={t} onDone={reload} setError={setError} />
+                ) : null}
               </div>
             ))}
           </div>
@@ -495,6 +504,149 @@ function BusinessView({
   )
 }
 
+function displayMode(t: (key: string) => string, mode: string, pageCount: number, seconds: number): string {
+  if (mode === 'TEMPLATE') return t('modeTemplate')
+  if (pageCount <= 0) return t('showingNothing')
+  if (pageCount === 1) return t('singlePage')
+  return t('slideshowMode').replace('{n}', String(pageCount)).replace('{sec}', String(seconds || 10))
+}
+
+function BranchScreenCard({
+  screen,
+  menus,
+  t,
+  lang,
+  onOpen,
+  onSaved,
+  setError,
+  setNotice,
+}: {
+  screen: Screen
+  menus: Menu[]
+  t: (key: string) => string
+  lang: Lang
+  onOpen: () => void
+  onSaved: () => Promise<void>
+  setError: (value: string | null) => void
+  setNotice: (value: string | null) => void
+}) {
+  const [pages, setPages] = useState<PageThumb[]>([])
+  const [open, setOpen] = useState(false)
+  const [menuId, setMenuId] = useState(screen.menuId ?? '')
+  const [picked, setPicked] = useState<string[]>([])
+  const [choices, setChoices] = useState<PageThumb[]>([])
+  const [seconds, setSeconds] = useState(screen.slideshowIntervalSec || 10)
+  const menu = menus.find((row) => row.id === screen.menuId)
+
+  useEffect(() => {
+    void api<{ pages: PageThumb[] }>(`/api/screens/${screen.id}/pages`)
+      .then((body) => setPages(body.pages))
+      .catch(() => setPages([]))
+  }, [screen.id, screen.menuId])
+
+  async function edit(): Promise<void> {
+    const nextMenu = screen.menuId ?? menus[0]?.id ?? ''
+    setMenuId(nextMenu)
+    setSeconds(screen.slideshowIntervalSec || 10)
+    setOpen(true)
+    if (!nextMenu) return
+    const detail = await api<{ menu: Menu; images: Array<{ id: string; url: string }> }>(`/api/menus/${nextMenu}`)
+    setChoices(detail.images.map((image) => ({ id: image.id, url: image.url, sortOrder: 0 })))
+    setPicked(pages.map((page) => page.id))
+  }
+
+  async function chooseMenu(next: string): Promise<void> {
+    setMenuId(next)
+    if (!next) {
+      setChoices([])
+      setPicked([])
+      return
+    }
+    const detail = await api<{ images: Array<{ id: string; url: string }> }>(`/api/menus/${next}`)
+    setChoices(detail.images.map((image) => ({ id: image.id, url: image.url, sortOrder: 0 })))
+    setPicked(detail.images.map((image) => image.id))
+  }
+
+  const modeText = displayMode(t, menu?.mode ?? '', pages.length, screen.slideshowIntervalSec || 10)
+
+  return (
+    <article className="card screen-card">
+      <div className="row" style={{ justifyContent: 'space-between' }}>
+        <strong>{screen.name}</strong>
+        <span className={screen.online ? 'pill on' : 'pill'}>{screen.online ? t('online') : t('offline')}</span>
+      </div>
+      <div className="id">{screen.publicId}</div>
+      <div className="meta">{t('lastSeen')}: {formatSeen(screen.lastSeenAt, t('never'), lang)}</div>
+      <p>{modeText}{menu ? ` · ${menu.name}` : ''}</p>
+      {pages.length > 0 ? (
+        <div className="row">
+          {pages.map((page) => (
+            <img key={page.id} src={page.url} alt="" className="mini" />
+          ))}
+        </div>
+      ) : null}
+      <div className="row">
+        <button type="button" onClick={() => void edit()}>{t('changeDisplay')}</button>
+        <button type="button" className="secondary" onClick={onOpen}>{t('openScreen')}</button>
+      </div>
+      {open ? (
+        <div className="grid">
+          <label>
+            {t('assign')}
+            <select value={menuId} onChange={(event) => void chooseMenu(event.target.value)}>
+              <option value="">{t('none')}</option>
+              {menus.map((row) => (
+                <option key={row.id} value={row.id}>{row.name}</option>
+              ))}
+            </select>
+          </label>
+          {choices.length > 0 ? (
+            <div className="grid">
+              {choices.map((page) => (
+                <label className="check" key={page.id}>
+                  <input
+                    type="checkbox"
+                    checked={picked.includes(page.id)}
+                    onChange={(event) => {
+                      setPicked(event.target.checked ? [...picked, page.id] : picked.filter((id) => id !== page.id))
+                    }}
+                  />
+                  <img src={page.url} alt="" className="mini" />
+                </label>
+              ))}
+            </div>
+          ) : null}
+          {picked.length > 1 ? (
+            <label>
+              {t('slideshowScreen')}
+              <input type="number" min={3} max={300} value={seconds} onChange={(event) => setSeconds(Number(event.target.value) || 10)} />
+            </label>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => {
+              if (!menuId) return
+              setError(null)
+              void api(`/api/screens/${screen.id}/show`, {
+                method: 'PUT',
+                body: JSON.stringify({ menuId, imageIds: picked, slideshowIntervalSec: seconds || 10 }),
+              })
+                .then(() => {
+                  setNotice(displayMode(t, menus.find((row) => row.id === menuId)?.mode ?? 'IMAGES', picked.length, seconds || 10))
+                  setOpen(false)
+                  return onSaved()
+                })
+                .catch((caught: unknown) => setError(explain(t, caught)))
+            }}
+          >
+            {t('save')}
+          </button>
+        </div>
+      ) : null}
+    </article>
+  )
+}
+
 function BranchView({
   me,
   t,
@@ -546,10 +698,24 @@ function BranchView({
           {t('assignBranch')}
           <select defaultValue="" onChange={(event) => {
             const menuId = event.target.value
+            const select = event.target
             if (!menuId) return
+            if (screens.length === 0) {
+              setNotice(t('assignEffectNone'))
+              select.value = ''
+              return
+            }
             setError(null)
-            void api(q(`/api/branches/${branch.id}/assign`), { method: 'POST', body: bodyOf({ menuId }) })
-              .then(() => reload())
+            void api<{ updated: number; screens: Array<{ name: string; pageCount: number; slideshowIntervalSec: number; mode: string }> }>(
+              q(`/api/branches/${branch.id}/assign`),
+              { method: 'POST', body: bodyOf({ menuId }) },
+            )
+              .then((result) => {
+                const lines = result.screens.map((row) => `${row.name}: ${displayMode(t, row.mode, row.pageCount, row.slideshowIntervalSec)}`)
+                setNotice(`${t('assignEffectDone')} ${lines.join(', ')}`)
+                select.value = ''
+                return reload()
+              })
               .catch((caught: unknown) => setError(explain(t, caught)))
           }}>
             <option value="">{t('none')}</option>
@@ -557,27 +723,36 @@ function BranchView({
               <option key={menu.id} value={menu.id}>{menu.name}</option>
             ))}
           </select>
+          {screens.length === 0 ? <span className="muted">{t('assignEffectNone')}</span> : null}
         </label>
       ) : null}
       <section className="grid">
         <h2>{t('dashboard')}</h2>
-        {screens.length === 0 ? <p className="muted">{t('noScreens')}</p> : null}
-        {screens.map((screen) => (
-          <button
-            key={screen.id}
-            type="button"
-            className="step"
-            onClick={() => go(screenPath(me, branch.id, screen.id, businessId))}
-          >
-            <span className="row" style={{ justifyContent: 'space-between' }}>
-              <strong>{screen.name}</strong>
-              <span className={screen.online ? 'pill on' : 'pill'}>{screen.online ? t('online') : t('offline')}</span>
-            </span>
-            <span className="id">{screen.publicId}</span>
-            <span className="meta">{t('lastSeen')}: {formatSeen(screen.lastSeenAt, t('never'), lang)}</span>
-            <span className="go">{t('openScreen')}</span>
-          </button>
-        ))}
+        {screens.length === 0 ? (
+          <div className="card grid">
+            <strong>{t('noScreens')}</strong>
+            <p className="muted">{t('emptyScreensHelp')}</p>
+            {me.role === 'SUPER_ADMIN' ? (
+              <button type="button" className="secondary" onClick={() => go('/app/businesses')}>
+                {t('unclaimedTitle')}
+              </button>
+            ) : null}
+          </div>
+        ) : (
+          screens.map((screen) => (
+            <BranchScreenCard
+              key={screen.id}
+              screen={screen}
+              menus={menus}
+              t={t}
+              lang={lang}
+              onOpen={() => go(screenPath(me, branch.id, screen.id, businessId))}
+              onSaved={reload}
+              setError={setError}
+              setNotice={setNotice}
+            />
+          ))
+        )}
       </section>
       {canAdd ? (
         <form

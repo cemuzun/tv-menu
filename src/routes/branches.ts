@@ -3,7 +3,7 @@ import { hashPassword } from '../crypto.js'
 import { requireUser, scopedBusinessId } from '../access.js'
 import { originOf, type AppVars, type Deps } from '../deps.js'
 import { HttpError } from '../http.js'
-import { publishScreenById } from '../publish.js'
+import { showMenuOnScreens } from '../show.js'
 import type { BranchRow } from '../types.js'
 import { asObject, emailOf, optionalString, requiredString, userPassword } from '../validate.js'
 
@@ -122,16 +122,15 @@ export function registerBranches(app: Hono<{ Variables: AppVars }>, deps: Deps):
     if (auth.role === 'BRANCH_MANAGER') throw new HttpError(403, 'Business account required', 'FORBIDDEN')
     const businessId = scopedBusinessId(auth, typeof body.businessId === 'string' ? body.businessId : undefined)
     const menuId = requiredString(body, 'menuId', 80)
-    const menu = await deps.db.get<{ id: string; business_id: string | null }>('SELECT id, business_id FROM menus WHERE id = ?', [
-      menuId,
-    ])
+    const menu = await deps.db.get<{ id: string; name: string; mode: string; business_id: string | null }>(
+      'SELECT id, name, mode, business_id FROM menus WHERE id = ?',
+      [menuId],
+    )
     if (!menu || menu.business_id !== businessId) throw new HttpError(404, 'Menu not found', 'NOT_FOUND')
     const screens = await deps.db.all<{ id: string }>('SELECT id FROM screens WHERE business_id = ?', [businessId])
-    const now = new Date().toISOString()
-    await deps.db.run('UPDATE screens SET menu_id = ?, updated_at = ? WHERE business_id = ?', [menu.id, now, businessId])
     const origin = originOf(c, deps.config)
-    for (const screen of screens) await publishScreenById(deps, screen.id, origin)
-    return c.json({ updated: screens.length })
+    const shown = await showMenuOnScreens(deps, screens.map((screen) => screen.id), menu.id, origin)
+    return c.json({ updated: shown.length, menuName: menu.name, mode: menu.mode, screens: shown })
   })
 
   app.post('/api/branches/:id/assign', async (c) => {
@@ -143,16 +142,15 @@ export function registerBranches(app: Hono<{ Variables: AppVars }>, deps: Deps):
       throw new HttpError(403, 'You can update only your branch', 'FORBIDDEN')
     }
     const menuId = requiredString(body, 'menuId', 80)
-    const menu = await deps.db.get<{ id: string; business_id: string | null }>('SELECT id, business_id FROM menus WHERE id = ?', [
-      menuId,
-    ])
+    const menu = await deps.db.get<{ id: string; name: string; mode: string; business_id: string | null }>(
+      'SELECT id, name, mode, business_id FROM menus WHERE id = ?',
+      [menuId],
+    )
     if (!menu || menu.business_id !== businessId) throw new HttpError(404, 'Menu not found', 'NOT_FOUND')
     const screens = await deps.db.all<{ id: string }>('SELECT id FROM screens WHERE branch_id = ?', [branch.id])
-    const now = new Date().toISOString()
-    await deps.db.run('UPDATE screens SET menu_id = ?, updated_at = ? WHERE branch_id = ?', [menu.id, now, branch.id])
     const origin = originOf(c, deps.config)
-    for (const screen of screens) await publishScreenById(deps, screen.id, origin)
-    return c.json({ updated: screens.length })
+    const shown = await showMenuOnScreens(deps, screens.map((screen) => screen.id), menu.id, origin)
+    return c.json({ updated: shown.length, menuName: menu.name, mode: menu.mode, screens: shown })
   })
 
   app.post('/api/branches/:id/managers', async (c) => {
