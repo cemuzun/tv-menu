@@ -60,34 +60,25 @@ trap cleanup EXIT
 
 export XDG_DATA_HOME="$WORK/xdg"
 mkdir -p "$XDG_DATA_HOME"
-if [[ -z "${XDG_RUNTIME_DIR:-}" ]]; then
+if [[ -d "/run/user/$(id -u)" ]]; then
+  export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+elif [[ -z "${XDG_RUNTIME_DIR:-}" ]]; then
   export XDG_RUNTIME_DIR="$WORK/runtime"
   mkdir -p "$XDG_RUNTIME_DIR"
   chmod 700 "$XDG_RUNTIME_DIR"
 fi
+# This gnome-keyring refuses --start together with --unlock. Start first so the
+# control socket exists, then unlock the new login keyring with an empty password.
 keyring_out="$WORK/keyring.out"
-keyring_err="$WORK/keyring.err"
-set +e
-printf '' | gnome-keyring-daemon --start --unlock --components=secrets >"$keyring_out" 2>"$keyring_err"
-keyring_status=$?
-set -e
-echo "gnome-keyring-daemon exit ${keyring_status}"
-if [[ -s "$keyring_out" ]]; then
-  cat "$keyring_out"
-fi
-if [[ -s "$keyring_err" ]]; then
-  cat "$keyring_err" >&2
-fi
-if [[ "$keyring_status" -ne 0 ]]; then
-  exit "$keyring_status"
-fi
-# shellcheck disable=SC2046
+gnome-keyring-daemon --start --components=secrets >"$keyring_out"
 eval "$(cat "$keyring_out")"
 export GNOME_KEYRING_CONTROL SSH_AUTH_SOCK
 if [[ -z "${GNOME_KEYRING_CONTROL:-}" ]]; then
   echo "Throwaway keyring did not start." >&2
+  cat "$keyring_out" >&2
   exit 1
 fi
+printf '' | gnome-keyring-daemon --unlock --components=secrets
 echo "Throwaway keyring is running."
 
 printf '%s' "$TIZEN_AUTHOR_P12_BASE64" | base64 -d > "$WORK/author.p12"
