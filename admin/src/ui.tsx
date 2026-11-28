@@ -4,14 +4,19 @@ import type { Lang } from './i18n'
 
 export function usePath(): { path: string; go: (to: string) => void } {
   const [path, setPath] = useState(window.location.pathname)
+  const [, setSearch] = useState(window.location.search)
   useEffect(() => {
-    const onPop = () => setPath(window.location.pathname)
+    const onPop = () => {
+      setPath(window.location.pathname)
+      setSearch(window.location.search)
+    }
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
   }, [])
   function go(to: string): void {
     window.history.pushState({}, '', to)
     setPath(window.location.pathname)
+    setSearch(window.location.search)
   }
   return { path, go }
 }
