@@ -48,6 +48,64 @@ export function Banner({ message }: { message: string | null }) {
   return <div className="banner">{message}</div>
 }
 
+export function Crumbs({ crumbs, go }: { crumbs: Array<{ label: string; href: string }>; go: (to: string) => void }) {
+  if (crumbs.length === 0) return null
+  return (
+    <nav className="crumbs" aria-label="breadcrumb">
+      {crumbs.map((crumb, index) => (
+        <span key={`${crumb.href}-${crumb.label}`} className="crumbs-item">
+          {index > 0 ? <span aria-hidden="true"> / </span> : null}
+          {index === crumbs.length - 1 ? (
+            <span>{crumb.label}</span>
+          ) : (
+            <a
+              href={crumb.href}
+              onClick={(event) => {
+                event.preventDefault()
+                go(crumb.href)
+              }}
+            >
+              {crumb.label}
+            </a>
+          )}
+        </span>
+      ))}
+    </nav>
+  )
+}
+
+export function ConfirmDialog({
+  title,
+  body,
+  confirmLabel,
+  cancelLabel,
+  danger,
+  onConfirm,
+  onClose,
+}: {
+  title: string
+  body: string
+  confirmLabel: string
+  cancelLabel: string
+  danger?: boolean
+  onConfirm: () => void
+  onClose: () => void
+}) {
+  return (
+    <Modal title={title} closeLabel={cancelLabel} onClose={onClose}>
+      <p>{body}</p>
+      <div className="row">
+        <button type="button" className={danger ? 'danger block' : 'block'} onClick={onConfirm}>
+          {confirmLabel}
+        </button>
+        <button type="button" className="secondary block" onClick={onClose}>
+          {cancelLabel}
+        </button>
+      </div>
+    </Modal>
+  )
+}
+
 export function Modal({
   title,
   closeLabel,

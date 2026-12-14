@@ -7,8 +7,9 @@ import { replaceScreenPlaylist } from '../show.js'
 import { HttpError } from '../http.js'
 import { publishRemoved, publishScreenById } from '../publish.js'
 import { screenJson } from '../present.js'
+import { playlistThumbs } from '../thumbs.js'
 import type { AuthToken, MenuImageRow, MenuRow, ScreenRow } from '../types.js'
-import { asObject, optionalString, orientationOf, requiredString, screenIntervalOf } from '../validate.js'
+import { asObject, fitOf, optionalString, orientationOf, requiredString, screenIntervalOf } from '../validate.js'
 
 async function readJson(c: Context): Promise<Record<string, unknown>> {
   try {
@@ -53,12 +54,20 @@ export function registerScreens(app: Hono<{ Variables: AppVars }>, deps: Deps): 
         auth.businessId,
       ])
     }
+    const origin = originOf(c, deps.config)
+    const thumbs = await playlistThumbs(deps, rows.map((screen) => screen.id), origin)
     const screens = []
     for (const screen of rows) {
       const business = screen.business_id
         ? await deps.db.get<{ name: string }>('SELECT name FROM businesses WHERE id = ?', [screen.business_id])
         : undefined
-      screens.push({ ...(await withMenuName(deps, screen)), businessName: business?.name ?? null })
+      const thumb = thumbs.get(screen.id)
+      screens.push({
+        ...(await withMenuName(deps, screen)),
+        businessName: business?.name ?? null,
+        thumbnailUrl: thumb?.thumbnailUrl ?? null,
+        pageCount: thumb?.pageCount ?? 0,
+      })
     }
     return c.json({ screens })
   })
@@ -205,6 +214,7 @@ export function registerScreens(app: Hono<{ Variables: AppVars }>, deps: Deps): 
     const auth = c.get('auth')
     const name = optionalString(body, 'name', 60)
     const orientation = body.orientation === undefined ? undefined : orientationOf(body.orientation)
+    const fit = body.fit === undefined ? undefined : fitOf(body.fit)
     const interval = body.slideshowIntervalSec === undefined ? screen.slideshow_interval_sec || 10 : screenIntervalOf(body.slideshowIntervalSec)
     let branchId = screen.branch_id
     if (typeof body.branchId === 'string') {
@@ -227,10 +237,11 @@ export function registerScreens(app: Hono<{ Variables: AppVars }>, deps: Deps): 
     }
     const now = new Date().toISOString()
     await deps.db.run(
-      'UPDATE screens SET name = ?, orientation = ?, menu_id = ?, branch_id = ?, slideshow_interval_sec = ?, updated_at = ? WHERE id = ?',
+      'UPDATE screens SET name = ?, orientation = ?, fit = ?, menu_id = ?, branch_id = ?, slideshow_interval_sec = ?, updated_at = ? WHERE id = ?',
       [
         name && name.length > 0 ? name : screen.name,
         orientation ?? screen.orientation,
+        fit ?? (screen.fit === 'cover' ? 'cover' : 'contain'),
         menuId,
         branchId,
         interval,

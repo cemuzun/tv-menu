@@ -399,6 +399,7 @@
       return
     }
     document.body.setAttribute('data-orientation', manifest.screen && manifest.screen.orientation === 'portrait' ? 'portrait' : 'landscape')
+    document.body.setAttribute('data-fit', manifest.screen && manifest.screen.fit === 'cover' ? 'cover' : 'contain')
     var imageMode = Boolean(manifest.menu && manifest.menu.mode === 'IMAGES' && manifest.menu.images && manifest.menu.images.length)
     document.body.setAttribute('data-mode', imageMode ? 'images' : 'board')
     if (imageMode && lastMode !== 'images' && window.VitrinAwake) VitrinAwake.kick()

@@ -61,6 +61,7 @@ export function screenJson(screen: ScreenRow, menuName: string | null, now = Dat
     menuName,
     branchId: screen.branch_id,
     orientation: screen.orientation,
+    fit: screen.fit === 'cover' ? 'cover' : 'contain',
     slideshowIntervalSec: screen.slideshow_interval_sec || 10,
     lastSeenAt: screen.last_seen_at,
     online: screen.connected === 1 || (Number.isFinite(seen) && now - seen < ONLINE_WITHIN_MS),

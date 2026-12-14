@@ -11,7 +11,7 @@ import { registerBranches } from './routes/branches.js'
 import { registerBusinesses } from './routes/businesses.js'
 import { registerMenus } from './routes/menus.js'
 import { registerPlayer } from './routes/player.js'
-import { createRateLimiter } from './routes/rate.js'
+import { createRateLimiter, type RateLimiter } from './routes/rate.js'
 import { registerScreens } from './routes/screens.js'
 import { registerSession } from './routes/session.js'
 import { SCHEMA_SQL } from './schema.js'
@@ -42,26 +42,31 @@ async function serveStored(deps: Deps, key: string): Promise<Response> {
   })
 }
 
-export function createApp(deps: Deps): Hono<{ Variables: AppVars }> {
+export async function boot(deps: Deps): Promise<void> {
+  for (const statement of statements(SCHEMA_SQL)) {
+    const sql = statement.endsWith(';') ? statement : `${statement};`
+    await deps.db.exec(sql)
+  }
+  await migrate(deps.db)
+  await seed(deps)
+}
+
+export function createApp(deps: Deps, options?: { limit?: RateLimiter; boot?: boolean }): Hono<{ Variables: AppVars }> {
   const app = new HonoApp<{ Variables: AppVars }>()
-  const limit = createRateLimiter()
+  const limit = options?.limit ?? createRateLimiter()
+  const runBoot = options?.boot !== false
   let ready: Promise<void> | null = null
 
   app.use('*', async (c, next) => {
-    if (!ready) {
-      ready = (async () => {
-        for (const statement of statements(SCHEMA_SQL)) {
-          const sql = statement.endsWith(';') ? statement : `${statement};`
-          await deps.db.exec(sql)
-        }
-        await migrate(deps.db)
-        await seed(deps)
-      })().catch((error: unknown) => {
-        ready = null
-        throw error
-      })
+    if (runBoot) {
+      if (!ready) {
+        ready = boot(deps).catch((error: unknown) => {
+          ready = null
+          throw error
+        })
+      }
+      await ready
     }
-    await ready
     if (c.req.header('upgrade')?.toLowerCase() === 'websocket') {
       await next()
       return

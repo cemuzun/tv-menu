@@ -21,6 +21,7 @@ const EXTRA = [
   'ALTER TABLE screens ADD COLUMN branch_id TEXT',
   'ALTER TABLE screens ADD COLUMN slideshow_interval_sec INTEGER NOT NULL DEFAULT 10',
   'ALTER TABLE screens ADD COLUMN connected INTEGER NOT NULL DEFAULT 0',
+  "ALTER TABLE screens ADD COLUMN fit TEXT NOT NULL DEFAULT 'contain'",
   'ALTER TABLE users ADD COLUMN branch_id TEXT',
   'CREATE INDEX IF NOT EXISTS idx_branches_business ON branches(business_id)',
   'CREATE INDEX IF NOT EXISTS idx_screens_branch ON screens(branch_id)',

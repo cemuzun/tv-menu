@@ -1,6 +1,7 @@
 export type UserRole = 'SUPER_ADMIN' | 'OWNER' | 'BRANCH_MANAGER'
 export type MenuMode = 'IMAGES' | 'TEMPLATE'
 export type Orientation = 'landscape' | 'portrait'
+export type Fit = 'contain' | 'cover'
 
 export type UserToken = {
   typ: 'user'
@@ -73,6 +74,7 @@ export type ScreenRow = {
   menu_id: string | null
   branch_id: string | null
   orientation: Orientation
+  fit: Fit
   slideshow_interval_sec: number
   connected: number
   last_seen_at: string | null
@@ -128,6 +130,7 @@ export type Manifest = {
     publicId: string
     name: string
     orientation: Orientation
+    fit: Fit
     showQr: boolean
     slideshowIntervalSec: number
   } | null

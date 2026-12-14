@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react'
 import { api, centsToInput, type Account, type Branch, type Menu, type MenuImage, type MenuItem, type Screen } from '../api'
 import { pagesOf } from '../raster'
 import { ScreenAttach } from './ScreenAttach'
-import { Banner, explain } from '../ui'
+import { Banner, ConfirmDialog, Crumbs, explain } from '../ui'
 
 type AssignScreen = { id: string; name: string; publicId: string; branchId: string | null; branchName?: string | null }
 type Detail = { menu: Menu; images: MenuImage[]; items: MenuItem[]; screenCount: number; screens: AssignScreen[] }
@@ -27,6 +27,7 @@ export function MenuEditor({
   const [drafts, setDrafts] = useState<Record<string, { category: string; name: string; description: string; price: string; available: boolean }>>({})
   const [picks, setPicks] = useState<Record<string, string[]>>({})
   const [dragOver, setDragOver] = useState(false)
+  const [confirmDelete, setConfirmDelete] = useState(false)
   const [mode, setMode] = useState<'IMAGES' | 'TEMPLATE'>('TEMPLATE')
   const [branches, setBranches] = useState<Branch[]>([])
   const branchId = new URLSearchParams(window.location.search).get('branch') || ''
@@ -89,6 +90,7 @@ export function MenuEditor({
           body: JSON.stringify({
             name: String(form.get('screenName') || screen.name),
             orientation: String(form.get('orientation') || screen.orientation),
+            fit: String(form.get('fit') || screen.fit || 'contain'),
           }),
         })
       }
@@ -215,20 +217,12 @@ export function MenuEditor({
   const { menu, items, images, screenCount } = detail
   return (
     <main className="wrap">
+      <Crumbs crumbs={[{ label: t('back'), href: backTo }, { label: screen ? screen.name : menu.name, href: `/app/menus/${menuId}` }]} go={go} />
       <div className="row">
         <button type="button" className="secondary" onClick={() => go(backTo)}>
           {t('back')}
         </button>
-        <button
-          type="button"
-          className="danger"
-          onClick={() => {
-            if (!window.confirm(t('deleteMenuConfirm'))) return
-            void api(`/api/menus/${menuId}`, { method: 'DELETE' })
-              .then(() => go(backTo))
-              .catch((caught: unknown) => setError(explain(t, caught)))
-          }}
-        >
+        <button type="button" className="danger" onClick={() => setConfirmDelete(true)}>
           {t('deleteMenu')}
         </button>
         <div>
@@ -250,6 +244,13 @@ export function MenuEditor({
               <select name="orientation" defaultValue={screen.orientation}>
                 <option value="landscape">{t('landscape')}</option>
                 <option value="portrait">{t('portrait')}</option>
+              </select>
+            </label>
+            <label>
+              {t('fit')}
+              <select name="fit" defaultValue={screen.fit || 'contain'}>
+                <option value="contain">{t('fitContain')}</option>
+                <option value="cover">{t('fitCover')}</option>
               </select>
             </label>
           </div>
@@ -423,9 +424,9 @@ export function MenuEditor({
               />
             </label>
           </div>
-          <h2>{t('assignPages')}</h2>
-          <p className="muted">{t('assignPagesHelp')}</p>
-          {detail.screens.length === 0 ? (
+          {screen ? <h2>{t('assignPages')}</h2> : <p className="muted">{t('imagesFolderHint')}</p>}
+          {screen ? <p className="muted">{t('assignPagesHelp')}</p> : null}
+          {screen && detail.screens.length === 0 ? (
             <div className="grid">
               <p className="muted">{t('noScreensForAssign')}</p>
               {role ? (
@@ -449,6 +450,7 @@ export function MenuEditor({
                   <strong>
                     {t('page')} {index + 1}
                   </strong>
+                  {screen ? (
                   <div className="grid">
                     {screenGroups(detail.screens).map((group) => (
                       <div className="grid" key={group.key}>
@@ -473,6 +475,7 @@ export function MenuEditor({
                       </div>
                     ))}
                   </div>
+                  ) : null}
                 <div className="row">
                   <button type="button" className="secondary" onClick={() => move('images', images.map((row) => row.id), index, -1)}>
                     {t('up')}
@@ -505,7 +508,7 @@ export function MenuEditor({
               </div>
             ))}
           </div>
-          {images.length > 0 ? (
+          {screen && images.length > 0 ? (
             <button
               type="button"
               data-testid="save-placements"
@@ -523,7 +526,23 @@ export function MenuEditor({
               {t('saveAssignments')}
             </button>
           ) : null}
-      </section>
+        </section>
+      {confirmDelete ? (
+        <ConfirmDialog
+          title={t('deleteMenu')}
+          body={t('deleteMenuConfirm')}
+          confirmLabel={t('confirm')}
+          cancelLabel={t('cancel')}
+          danger
+          onClose={() => setConfirmDelete(false)}
+          onConfirm={() => {
+            setConfirmDelete(false)
+            void api(`/api/menus/${menuId}`, { method: 'DELETE' })
+              .then(() => go(backTo))
+              .catch((caught: unknown) => setError(explain(t, caught)))
+          }}
+        />
+      ) : null}
     </main>
   )
 }
