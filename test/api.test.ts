@@ -1047,4 +1047,127 @@ describe('vitrin api', () => {
     const deleted = await app.request(`/api/screens/${screen.id}`, { method: 'DELETE', headers })
     expect(deleted.status).toBe(200)
   })
+
+  test('fit is additive and portrait cover is published with list thumbnails', async () => {
+    const sql = readFileSync(new URL('../migrations/0003_screen_fit.sql', import.meta.url), 'utf8')
+    expect(sql).toContain("ADD COLUMN fit TEXT NOT NULL DEFAULT 'contain'")
+    expect(sql.toLowerCase()).not.toMatch(/\b(drop|delete|update)\b/)
+
+    const db = openNodeDb(':memory:')
+    for (const statement of SCHEMA_SQL.split(';').map((part) => part.trim()).filter((part) => part.length > 0)) {
+      await db.exec(statement.endsWith(';') ? statement : `${statement};`)
+    }
+    const now = new Date().toISOString()
+    await db.run(
+      `INSERT INTO users (id, email, password_hash, name, role, business_id, created_at)
+       VALUES ('user-keep', 'keep@cafe.test', 'hash', 'Keep', 'OWNER', NULL, ?)`,
+      [now],
+    )
+    await db.run(
+      `INSERT INTO screens (id, public_id, password_hash, device_token_hash, business_id, name, menu_id, orientation, last_seen_at, updated_at, created_at)
+       VALUES ('screen-keep', '1111', 'hash', 'device-keep', NULL, 'TV', NULL, 'landscape', NULL, ?, ?)`,
+      [now, now],
+    )
+    await migrate(db)
+    await migrate(db)
+    const kept = await db.get<{ email: string }>('SELECT email FROM users WHERE id = ?', ['user-keep'])
+    expect(kept?.email).toBe('keep@cafe.test')
+    const stored = await db.get<{ fit: string; orientation: string }>('SELECT fit, orientation FROM screens WHERE id = ?', ['screen-keep'])
+    expect(stored?.fit).toBe('contain')
+    expect(stored?.orientation).toBe('landscape')
+
+    const app = makeApp()
+    const boot = (await (await app.request('/api/player/bootstrap', { method: 'POST' })).json()) as {
+      publicId: string
+      password: string
+      manifestUrl: string
+    }
+    const fresh = (await (await app.request(new URL(boot.manifestUrl).pathname)).json()) as {
+      screen: { orientation: string; fit: string }
+    }
+    expect(fresh.screen.orientation).toBe('landscape')
+    expect(fresh.screen.fit).toBe('contain')
+
+    const signup = await app.request('/api/auth/signup', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ email: 'fit@cafe.test', password: 'password1', name: 'Owner', businessName: 'Fit' }),
+    })
+    const cafe = (await signup.json()) as { token: string }
+    const headers = { authorization: `Bearer ${cafe.token}`, 'content-type': 'application/json' }
+    const branch = (await (
+      await app.request('/api/branches', { method: 'POST', headers, body: JSON.stringify({ name: 'Salon' }) })
+    ).json()) as { branch: { id: string; thumbnailUrl: string | null; screenCount: number } }
+    expect(branch.branch.thumbnailUrl).toBeNull()
+    expect(branch.branch.screenCount).toBe(0)
+    const claimed = await app.request('/api/screens/claim', {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ publicId: boot.publicId, password: boot.password, name: 'Duvar', branchId: branch.branch.id }),
+    })
+    const screen = ((await claimed.json()) as { screen: { id: string; fit: string; orientation: string } }).screen
+    expect(screen.fit).toBe('contain')
+    expect(screen.orientation).toBe('landscape')
+
+    const created = (await (
+      await app.request('/api/menus', { method: 'POST', headers, body: JSON.stringify({ name: 'Ekran görselleri', mode: 'IMAGES' }) })
+    ).json()) as { menu: { id: string } }
+    const form = new FormData()
+    form.set('file', new File([PNG], 'page.png', { type: 'image/png' }))
+    const uploaded = (await (
+      await app.request(`/api/menus/${created.menu.id}/images`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${cafe.token}` },
+        body: form,
+      })
+    ).json()) as { image: { id: string } }
+    const shown = await app.request(`/api/screens/${screen.id}/show`, {
+      method: 'PUT',
+      headers,
+      body: JSON.stringify({ imageIds: [uploaded.image.id] }),
+    })
+    expect(shown.status).toBe(200)
+
+    const listedScreens = (await (await app.request('/api/screens', { headers })).json()) as {
+      screens: Array<{ id: string; thumbnailUrl: string | null; pageCount: number; fit: string }>
+    }
+    const listed = listedScreens.screens.find((row) => row.id === screen.id)
+    expect(listed?.pageCount).toBe(1)
+    expect(listed?.thumbnailUrl).toContain('/media/')
+    const listedBranches = (await (await app.request('/api/branches', { headers })).json()) as {
+      branches: Array<{ thumbnailUrl: string | null; screenCount: number; offlineCount: number }>
+    }
+    expect(listedBranches.branches[0]?.screenCount).toBe(1)
+    expect(listedBranches.branches[0]?.thumbnailUrl).toBe(listed?.thumbnailUrl)
+    const listedMenus = (await (await app.request('/api/menus?images=1', { headers })).json()) as {
+      menus: Array<{ name: string; imageCount: number; previewUrls: string[]; images?: Array<{ id: string }> }>
+    }
+    const folder = listedMenus.menus.find((menu) => menu.name === 'Ekran görselleri')
+    expect(folder?.imageCount).toBe(1)
+    expect(folder?.previewUrls).toHaveLength(1)
+    expect(folder?.images?.[0]?.id).toBe(uploaded.image.id)
+
+    const rejected = await app.request(`/api/screens/${screen.id}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ fit: 'stretch' }),
+    })
+    expect(rejected.status).toBe(400)
+    const patched = await app.request(`/api/screens/${screen.id}`, {
+      method: 'PATCH',
+      headers,
+      body: JSON.stringify({ orientation: 'portrait', fit: 'cover' }),
+    })
+    expect(patched.status).toBe(200)
+    const body = (await patched.json()) as { screen: { orientation: string; fit: string } }
+    expect(body.screen.orientation).toBe('portrait')
+    expect(body.screen.fit).toBe('cover')
+    const manifest = (await (await app.request(new URL(boot.manifestUrl).pathname)).json()) as {
+      screen: { orientation: string; fit: string }
+      menu: { images: unknown[] }
+    }
+    expect(manifest.screen.orientation).toBe('portrait')
+    expect(manifest.screen.fit).toBe('cover')
+    expect(manifest.menu.images).toHaveLength(1)
+  })
 })

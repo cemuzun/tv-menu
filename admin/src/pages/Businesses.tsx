@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { api, type Branch, type Screen } from '../api'
 import { EmailEdit, ResetPassword } from './Password'
-import { Banner, explain, formatSeen } from '../ui'
+import { Banner, ConfirmDialog, Crumbs, explain, formatSeen } from '../ui'
 import { useI18n } from '../i18n'
 
 type Business = {
@@ -21,6 +21,7 @@ export function Businesses({ t, go }: { t: (key: string) => string; go: (to: str
   const [error, setError] = useState<string | null>(null)
   const [assignBusiness, setAssignBusiness] = useState<Record<string, string>>({})
   const [branchChoices, setBranchChoices] = useState<Record<string, Branch[]>>({})
+  const [removeScreen, setRemoveScreen] = useState<Screen | null>(null)
 
   async function load(): Promise<void> {
     const [businessBody, screenBody] = await Promise.all([
@@ -91,7 +92,6 @@ export function Businesses({ t, go }: { t: (key: string) => string; go: (to: str
   }
 
   async function remove(screen: Screen): Promise<void> {
-    if (!window.confirm(t('removeConfirm'))) return
     setError(null)
     try {
       await api(`/api/screens/${screen.id}`, { method: 'DELETE' })
@@ -103,6 +103,7 @@ export function Businesses({ t, go }: { t: (key: string) => string; go: (to: str
 
   return (
     <main className="wrap">
+      <Crumbs crumbs={[{ label: t('businesses'), href: '/app/businesses' }]} go={go} />
       <h1>{t('businesses')}</h1>
       <Banner message={error} />
       <form className="card grid" onSubmit={(event) => void create(event)}>
@@ -214,12 +215,27 @@ export function Businesses({ t, go }: { t: (key: string) => string; go: (to: str
                 </button>
               </form>
             )}
-            <button type="button" className="danger" onClick={() => void remove(screen)}>
+            <button type="button" className="danger" onClick={() => setRemoveScreen(screen)}>
               {t('deleteScreen')}
             </button>
           </article>
         ))}
       </div>
+      {removeScreen ? (
+        <ConfirmDialog
+          title={t('deleteScreen')}
+          body={t('removeConfirm')}
+          confirmLabel={t('confirm')}
+          cancelLabel={t('cancel')}
+          danger
+          onClose={() => setRemoveScreen(null)}
+          onConfirm={() => {
+            const screen = removeScreen
+            setRemoveScreen(null)
+            void remove(screen)
+          }}
+        />
+      ) : null}
     </main>
   )
 }

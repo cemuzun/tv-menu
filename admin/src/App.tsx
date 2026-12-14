@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { api, getToken, setToken, type Me } from './api'
+import { api, getToken, setToken, type Account, type Me } from './api'
 import { useI18n } from './i18n'
 import { Businesses } from './pages/Businesses'
 import { Dashboard } from './pages/Dashboard'
@@ -7,6 +7,32 @@ import { Gate, TvPage } from './pages/Gate'
 import { MenuEditor } from './pages/MenuEditor'
 import { PasswordForm } from './pages/Password'
 import { usePath } from './ui'
+
+function panelLinks(account: Account, path: string, t: (key: string) => string): Array<{ href: string; label: string; active: boolean }> {
+  if (account.role === 'BRANCH_MANAGER') {
+    return [{ href: '/app', label: t('branch'), active: path === '/app' || path.startsWith('/app/branches') }]
+  }
+  if (account.role === 'SUPER_ADMIN') {
+    const from = new URLSearchParams(window.location.search).get('from') || ''
+    const inPath = /^\/app\/businesses\/([^/]+)/.exec(path)
+    const inFrom = /^\/app\/businesses\/([^/]+)/.exec(from)
+    const businessId = inPath?.[1] || (path.startsWith('/app/menus') ? inFrom?.[1] : undefined)
+    if (!businessId) {
+      return [{ href: '/app/businesses', label: t('businesses'), active: path.startsWith('/app/businesses') }]
+    }
+    const base = `/app/businesses/${businessId}`
+    return [
+      { href: base, label: t('navBranches'), active: path === base || path.startsWith(`${base}/branches`) },
+      { href: `${base}/menus`, label: t('navMenus'), active: path === `${base}/menus` || path.startsWith('/app/menus') },
+      { href: `${base}/settings`, label: t('navSettings'), active: path === `${base}/settings` },
+    ]
+  }
+  return [
+    { href: '/app', label: t('navBranches'), active: path === '/app' || path.startsWith('/app/branches') },
+    { href: '/app/menus', label: t('navMenus'), active: path === '/app/menus' || path.startsWith('/app/menus/') },
+    { href: '/app/settings', label: t('navSettings'), active: path === '/app/settings' },
+  ]
+}
 
 export function App() {
   const { lang, setLang, t } = useI18n()
@@ -36,6 +62,7 @@ export function App() {
     if (me.role === 'SCREEN' && (path === '/' || path.startsWith('/app'))) go('/edit')
     if (me.role === 'SUPER_ADMIN' && (path === '/' || path === '/signup' || path === '/app')) go('/app/businesses')
     if (me.role !== 'SCREEN' && me.role !== 'SUPER_ADMIN' && (path === '/' || path === '/signup')) go('/app')
+    if (me.role === 'BRANCH_MANAGER' && (path === '/app/menus' || path === '/app/settings' || path.startsWith('/app/businesses'))) go('/app')
   }, [me, path])
 
   async function logout(): Promise<void> {
@@ -60,6 +87,8 @@ export function App() {
   const menuPath = /^\/app\/menus\/([^/]+)$/.exec(path)
   const saScreen = /^\/app\/businesses\/([^/]+)\/branches\/([^/]+)\/screens\/([^/]+)$/.exec(path)
   const saBranch = /^\/app\/businesses\/([^/]+)\/branches\/([^/]+)$/.exec(path)
+  const saMenus = /^\/app\/businesses\/([^/]+)\/menus$/.exec(path)
+  const saSettings = /^\/app\/businesses\/([^/]+)\/settings$/.exec(path)
   const saBusiness = /^\/app\/businesses\/([^/]+)$/.exec(path)
   const ownScreen = /^\/app\/branches\/([^/]+)\/screens\/([^/]+)$/.exec(path)
   const ownBranch = /^\/app\/branches\/([^/]+)$/.exec(path)
@@ -96,6 +125,28 @@ export function App() {
           businessId={decodeURIComponent(saBranch[1] ?? '')}
           view="branch"
           branchId={decodeURIComponent(saBranch[2] ?? '')}
+        />
+      )
+    } else if (saMenus && account?.role === 'SUPER_ADMIN') {
+      body = (
+        <Dashboard
+          me={account}
+          t={t}
+          lang={lang}
+          go={go}
+          businessId={decodeURIComponent(saMenus[1] ?? '')}
+          view="menus"
+        />
+      )
+    } else if (saSettings && account?.role === 'SUPER_ADMIN') {
+      body = (
+        <Dashboard
+          me={account}
+          t={t}
+          lang={lang}
+          go={go}
+          businessId={decodeURIComponent(saSettings[1] ?? '')}
+          view="settings"
         />
       )
     } else if (saBusiness && account?.role === 'SUPER_ADMIN') {
@@ -161,7 +212,11 @@ export function App() {
         />
       )
     } else if (path === '/app' && account?.role === 'SUPER_ADMIN') body = <p className="muted">{t('loading')}</p>
-    else if (path === '/app' && account?.role === 'BRANCH_MANAGER') {
+    else if (path === '/app/menus' && account?.role === 'OWNER') {
+      body = <Dashboard me={account} t={t} lang={lang} go={go} view="menus" />
+    } else if (path === '/app/settings' && account?.role === 'OWNER') {
+      body = <Dashboard me={account} t={t} lang={lang} go={go} view="settings" />
+    } else if (path === '/app' && account?.role === 'BRANCH_MANAGER') {
       body = <Dashboard me={account} t={t} lang={lang} go={go} view="branch" branchId={account.branchId ?? ''} />
     } else if (path === '/app' && account) body = <Dashboard me={account} t={t} lang={lang} go={go} view="business" />
     else body = <Gate t={t} go={go} onAuth={() => void refresh()} initial={path === '/signup' ? 'signup' : 'screen'} />
@@ -183,22 +238,19 @@ export function App() {
             {t('brand')}
           </a>
           <nav>
-            {account.role === 'SUPER_ADMIN' ? (
+            {panelLinks(account, path, t).map((link) => (
               <a
-                className={path.startsWith('/app/businesses') ? 'active' : ''}
-                href="/app/businesses"
+                key={link.href}
+                className={link.active ? 'active' : ''}
+                href={link.href}
                 onClick={(event) => {
                   event.preventDefault()
-                  go('/app/businesses')
+                  go(link.href)
                 }}
               >
-                {t('businesses')}
+                {link.label}
               </a>
-            ) : (
-              <a className={path === '/app' || path.startsWith('/app/branches') ? 'active' : ''} href="/app" onClick={(event) => { event.preventDefault(); go('/app') }}>
-                {account.role === 'BRANCH_MANAGER' ? t('branch') : t('myBusiness')}
-              </a>
-            )}
+            ))}
           </nav>
           {langSwitch}
           <a

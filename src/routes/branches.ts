@@ -4,6 +4,7 @@ import { requireUser, scopedBusinessId } from '../access.js'
 import { originOf, type AppVars, type Deps } from '../deps.js'
 import { HttpError } from '../http.js'
 import { showMenuOnScreens } from '../show.js'
+import { branchThumbnailUrls } from '../thumbs.js'
 import type { BranchRow } from '../types.js'
 import { asObject, emailOf, optionalString, requiredString, userPassword } from '../validate.js'
 
@@ -16,7 +17,7 @@ async function readJson(c: Context): Promise<Record<string, unknown>> {
   }
 }
 
-function branchJson(branch: BranchRow, counts: { screens: number; online: number }) {
+function branchJson(branch: BranchRow, counts: { screens: number; online: number }, thumbnailUrl: string | null) {
   return {
     id: branch.id,
     businessId: branch.business_id,
@@ -26,6 +27,7 @@ function branchJson(branch: BranchRow, counts: { screens: number; online: number
     screenCount: counts.screens,
     onlineCount: counts.online,
     offlineCount: Math.max(0, counts.screens - counts.online),
+    thumbnailUrl,
   }
 }
 
@@ -61,8 +63,12 @@ export function registerBranches(app: Hono<{ Variables: AppVars }>, deps: Deps):
       : await deps.db.all<BranchRow>('SELECT * FROM branches WHERE business_id = ? ORDER BY created_at ASC', [
           businessId,
         ])
+    const origin = originOf(c, deps.config)
+    const thumbs = await branchThumbnailUrls(deps, rows.map((branch) => branch.id), origin)
     const branches = []
-    for (const branch of rows) branches.push(branchJson(branch, await counts(deps, branch.id)))
+    for (const branch of rows) {
+      branches.push(branchJson(branch, await counts(deps, branch.id), thumbs.get(branch.id) ?? null))
+    }
     return c.json({ branches })
   })
 
@@ -84,7 +90,7 @@ export function registerBranches(app: Hono<{ Variables: AppVars }>, deps: Deps):
     ])
     const branch = await deps.db.get<BranchRow>('SELECT * FROM branches WHERE id = ?', [id])
     if (!branch) throw new HttpError(500, 'Branch was not created', 'INTERNAL')
-    return c.json({ branch: branchJson(branch, { screens: 0, online: 0 }) }, 201)
+    return c.json({ branch: branchJson(branch, { screens: 0, online: 0 }, null) }, 201)
   })
 
   app.patch('/api/branches/:id', async (c) => {
@@ -102,7 +108,8 @@ export function registerBranches(app: Hono<{ Variables: AppVars }>, deps: Deps):
     ])
     const updated = await deps.db.get<BranchRow>('SELECT * FROM branches WHERE id = ?', [branch.id])
     if (!updated) throw new HttpError(404, 'Branch not found', 'NOT_FOUND')
-    return c.json({ branch: branchJson(updated, await counts(deps, updated.id)) })
+    const thumb = await branchThumbnailUrls(deps, [updated.id], originOf(c, deps.config))
+    return c.json({ branch: branchJson(updated, await counts(deps, updated.id), thumb.get(updated.id) ?? null) })
   })
 
   app.delete('/api/branches/:id', async (c) => {

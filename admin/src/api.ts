@@ -57,9 +57,12 @@ export type Screen = {
   menuName: string | null
   branchId: string | null
   orientation: 'landscape' | 'portrait'
+  fit: 'contain' | 'cover'
   slideshowIntervalSec: number
   lastSeenAt: string | null
   online: boolean
+  thumbnailUrl?: string | null
+  pageCount?: number
 }
 
 export type Menu = {
@@ -75,6 +78,10 @@ export type Menu = {
   textColor: string
   showQr: boolean
   updatedAt: string
+  thumbnailUrl?: string | null
+  imageCount?: number
+  previewUrls?: string[]
+  images?: Array<{ id: string; url: string }>
 }
 
 export type MenuItem = {
@@ -102,6 +109,7 @@ export type Branch = {
   screenCount: number
   onlineCount: number
   offlineCount: number
+  thumbnailUrl?: string | null
 }
 
 export type Me =

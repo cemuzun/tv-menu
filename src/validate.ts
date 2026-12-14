@@ -1,5 +1,5 @@
 import { HttpError } from './http.js'
-import type { MenuMode, Orientation } from './types.js'
+import type { Fit, MenuMode, Orientation } from './types.js'
 
 export function asObject(value: unknown): Record<string, unknown> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) {
@@ -52,6 +52,11 @@ export function modeOf(value: unknown): MenuMode {
 export function orientationOf(value: unknown): Orientation {
   if (value === 'landscape' || value === 'portrait') return value
   throw new HttpError(400, 'orientation must be landscape or portrait', 'BAD_ORIENTATION')
+}
+
+export function fitOf(value: unknown): Fit {
+  if (value === 'contain' || value === 'cover') return value
+  throw new HttpError(400, 'fit must be contain or cover', 'BAD_FIT')
 }
 
 export function intervalOf(value: unknown): number {

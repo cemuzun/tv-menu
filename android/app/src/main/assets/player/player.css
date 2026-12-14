@@ -6,6 +6,28 @@ html, body {
   font-family: "Iowan Old Style", Palatino, Georgia, serif;
 }
 
+html { overflow: hidden; }
+
+/* TV OS stays landscape. A portrait mount is a 90° turn of the content. */
+body[data-orientation="portrait"] {
+  position: absolute;
+  width: 100vh;
+  height: 100vw;
+  top: 100%;
+  left: 0;
+  transform: rotate(-90deg);
+  transform-origin: top left;
+  overflow: hidden;
+}
+
+body[data-orientation="portrait"] .slides,
+body[data-orientation="portrait"] .setup,
+body[data-orientation="portrait"] .board,
+body[data-orientation="portrait"] .message {
+  min-height: 100%;
+  height: 100%;
+}
+
 body { cursor: none; overflow: hidden; }
 button, input, a { cursor: auto; }
 
@@ -173,9 +195,11 @@ body[data-mode="images"] #awake-chip { opacity: 0.62; font-size: 11px; padding: 
   width: 100%;
   height: 100%;
   object-fit: contain;
+  object-position: center;
   opacity: 0;
   transition: opacity 700ms ease;
 }
+body[data-fit="cover"] .slides img { object-fit: cover; }
 .slides img.on { opacity: 1; }
 
 .message {

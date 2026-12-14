@@ -3,6 +3,71 @@ import { Script, createContext } from 'node:vm'
 import { describe, expect, test } from 'vitest'
 
 describe('zero-touch morning start', () => {
+  test('portrait rotates the packaged player and cover changes object-fit', () => {
+    const css = readFileSync(new URL('../player/player.css', import.meta.url), 'utf8')
+    const source = readFileSync(new URL('../player/player.js', import.meta.url), 'utf8')
+    expect(css).toContain('body[data-orientation="portrait"]')
+    expect(css).toContain('rotate(-90deg)')
+    expect(css).toContain('body[data-fit="cover"] .slides img { object-fit: cover; }')
+    expect(source).toContain("document.body.setAttribute('data-fit', manifest.screen && manifest.screen.fit === 'cover' ? 'cover' : 'contain')")
+    const attrs: Record<string, string> = {}
+    const stage = { innerHTML: '', querySelectorAll: () => [] }
+    const sandbox = {
+      console,
+      URL,
+      URLSearchParams,
+      Promise,
+      JSON,
+      Intl,
+      Number,
+      String,
+      Math,
+      setInterval: () => 1,
+      setTimeout: () => 1,
+      clearInterval() {},
+      clearTimeout() {},
+      document: {
+        body: { setAttribute(name: string, value: string) { attrs[name] = value }, appendChild() {}, querySelector: () => null },
+        addEventListener() {},
+        querySelectorAll: () => [],
+        getElementById(id: string) {
+          if (id === 'stage') return stage
+          return { onclick: null, hidden: true, innerHTML: '', className: '', textContent: '' }
+        },
+      },
+      localStorage: {
+        getItem: (key: string) =>
+          key === 'vitrin.device'
+            ? JSON.stringify({
+                serverUrl: 'https://vitrin.example',
+                publicId: '4279',
+                password: '1234',
+                deviceToken: 'saved-device',
+                manifestUrl: 'https://vitrin.example/api/player/manifest/4279',
+              })
+            : key === 'vitrin.manifest'
+              ? JSON.stringify({
+                  revision: 'saved',
+                  screen: { name: 'TV', orientation: 'portrait', fit: 'cover', showQr: false, slideshowIntervalSec: 8 },
+                  menu: { mode: 'IMAGES', images: [{ id: 'a', url: 'https://cdn.example/tall.jpg', sortOrder: 0 }], items: [] },
+                })
+              : null,
+        setItem() {},
+        removeItem() {},
+      },
+      location: { protocol: 'https:', origin: 'https://vitrin.example', search: '', href: 'https://vitrin.example/play/' },
+      fetch: () => new Promise(() => undefined),
+      indexedDB: undefined,
+    }
+    const context = createContext(sandbox)
+    ;(sandbox as { window?: unknown; globalThis?: unknown }).window = sandbox
+    ;(sandbox as { window?: unknown; globalThis?: unknown }).globalThis = sandbox
+    new Script(source).runInContext(context)
+    expect(attrs['data-orientation']).toBe('portrait')
+    expect(attrs['data-fit']).toBe('cover')
+    expect(stage.innerHTML).toContain('https://cdn.example/tall.jpg')
+  })
+
   test('android boots into the menu and starts again after an update', () => {
     const manifest = readFileSync(new URL('../android/app/src/main/AndroidManifest.xml', import.meta.url), 'utf8')
     const receiver = readFileSync(new URL('../android/app/src/main/java/com/vitrin/menuboard/BootReceiver.kt', import.meta.url), 'utf8')

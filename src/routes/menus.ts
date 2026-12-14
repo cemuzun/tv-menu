@@ -4,6 +4,7 @@ import { imageUrl, originOf, type AppVars, type Deps } from '../deps.js'
 import { HttpError } from '../http.js'
 import { publishMenuScreens, publishScreenById } from '../publish.js'
 import { imageJson, itemJson, menuJson } from '../present.js'
+import { menuPreviews } from '../thumbs.js'
 import { MAX_UPLOAD_BYTES, type MenuImageRow, type MenuItemRow, type MenuRow } from '../types.js'
 import { asObject, boolOf, colorOf, intervalOf, modeOf, optionalString, priceToCents, requiredString, sniffImage } from '../validate.js'
 
@@ -52,7 +53,21 @@ export function registerMenus(app: Hono<{ Variables: AppVars }>, deps: Deps): vo
         rows = menu ? [menu] : []
       }
     }
-    return c.json({ menus: rows.map(menuJson) })
+    const origin = originOf(c, deps.config)
+    const previews = await menuPreviews(deps, rows.map((menu) => menu.id), origin)
+    const withImages = c.req.query('images') === '1'
+    return c.json({
+      menus: rows.map((menu) => {
+        const preview = previews.get(menu.id)
+        return {
+          ...menuJson(menu),
+          thumbnailUrl: preview?.thumbnailUrl ?? null,
+          imageCount: preview?.imageCount ?? 0,
+          previewUrls: preview?.previewUrls ?? [],
+          ...(withImages ? { images: preview?.images ?? [] } : {}),
+        }
+      }),
+    })
   })
 
   app.post('/api/menus', async (c) => {

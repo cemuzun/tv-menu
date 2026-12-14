@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { api } from '../api'
-import { Banner, explain } from '../ui'
+import { Banner, ConfirmDialog, explain } from '../ui'
 
 export function ResetPassword({
   userId,
@@ -14,18 +14,27 @@ export function ResetPassword({
   setError: (value: string | null) => void
 }) {
   const [open, setOpen] = useState(false)
+  const [confirming, setConfirming] = useState(false)
   if (!open) {
     return (
-      <button
-        type="button"
-        className="secondary"
-        onClick={() => {
-          if (!window.confirm(t('resetPasswordConfirm'))) return
-          setOpen(true)
-        }}
-      >
-        {t('resetPassword')}
-      </button>
+      <>
+        <button type="button" className="secondary" onClick={() => setConfirming(true)}>
+          {t('resetPassword')}
+        </button>
+        {confirming ? (
+          <ConfirmDialog
+            title={t('resetPassword')}
+            body={t('resetPasswordConfirm')}
+            confirmLabel={t('confirm')}
+            cancelLabel={t('cancel')}
+            onClose={() => setConfirming(false)}
+            onConfirm={() => {
+              setConfirming(false)
+              setOpen(true)
+            }}
+          />
+        ) : null}
+      </>
     )
   }
   return (
