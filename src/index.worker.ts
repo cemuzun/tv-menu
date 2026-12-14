@@ -1,10 +1,10 @@
-import type { Hono } from 'hono'
-import { createApp } from './app.js'
+import { boot, createApp } from './app.js'
 import { configFromEnv } from './config.js'
 import { openD1, type D1Like } from './db-d1.js'
-import type { AppVars } from './deps.js'
+import type { ScreenCommand } from './deps.js'
 import { ScreenHub } from './hub.js'
 import { R2Media, type R2Like } from './media-r2.js'
+import { createRateLimiter } from './routes/rate.js'
 
 interface ObjectNamespace {
   idFromName(name: string): unknown
@@ -28,50 +28,55 @@ export interface WorkerBindings {
   COOKIE_SECURE?: string
 }
 
-let app: Hono<{ Variables: AppVars }> | null = null
+let booted = false
+const limit = createRateLimiter()
 
 function hubStub(env: WorkerBindings, publicId: string) {
   return env.SCREEN_HUB.get(env.SCREEN_HUB.idFromName(publicId))
 }
 
-function getApp(env: WorkerBindings): Hono<{ Variables: AppVars }> {
-  if (!app) {
-    app = createApp({
-      db: openD1(env.DB),
-      media: new R2Media(env.MEDIA),
-      config: configFromEnv({
-        JWT_SECRET: env.JWT_SECRET,
-        SUPER_ADMIN_EMAIL: env.SUPER_ADMIN_EMAIL,
-        SUPER_ADMIN_PASSWORD: env.SUPER_ADMIN_PASSWORD,
-        SUPER_ADMIN_NAME: env.SUPER_ADMIN_NAME,
-        SEED_DEMO: env.SEED_DEMO,
-        PUBLIC_BASE_URL: env.PUBLIC_BASE_URL,
-        R2_PUBLIC_BASE_URL: env.R2_PUBLIC_BASE_URL,
-        POLL_INTERVAL_MS: env.POLL_INTERVAL_MS,
-        HEARTBEAT_MS: env.HEARTBEAT_MS,
-        COOKIE_SECURE: env.COOKIE_SECURE ?? 'true',
-      }),
-      notify: async (publicId, command) => {
-        await hubStub(env, publicId).fetch('https://screen-hub/notify', {
-          method: 'POST',
-          headers: command ? { 'content-type': 'application/json' } : undefined,
-          body: command ? JSON.stringify(command) : undefined,
-        })
-      },
-      live: (request) => {
-        const publicId = new URL(request.url).pathname.split('/').pop() || ''
-        return hubStub(env, publicId).fetch(request)
-      },
-    })
+function depsFrom(env: WorkerBindings) {
+  return {
+    db: openD1(env.DB),
+    media: new R2Media(env.MEDIA),
+    config: configFromEnv({
+      JWT_SECRET: env.JWT_SECRET,
+      SUPER_ADMIN_EMAIL: env.SUPER_ADMIN_EMAIL,
+      SUPER_ADMIN_PASSWORD: env.SUPER_ADMIN_PASSWORD,
+      SUPER_ADMIN_NAME: env.SUPER_ADMIN_NAME,
+      SEED_DEMO: env.SEED_DEMO,
+      PUBLIC_BASE_URL: env.PUBLIC_BASE_URL,
+      R2_PUBLIC_BASE_URL: env.R2_PUBLIC_BASE_URL,
+      POLL_INTERVAL_MS: env.POLL_INTERVAL_MS,
+      HEARTBEAT_MS: env.HEARTBEAT_MS,
+      COOKIE_SECURE: env.COOKIE_SECURE ?? 'true',
+    }),
+    notify: async (publicId: string, command?: ScreenCommand) => {
+      await hubStub(env, publicId).fetch('https://screen-hub/notify', {
+        method: 'POST',
+        headers: command ? { 'content-type': 'application/json' } : undefined,
+        body: command ? JSON.stringify(command) : undefined,
+      })
+    },
+    live: (request: Request) => {
+      const publicId = new URL(request.url).pathname.split('/').pop() || ''
+      return hubStub(env, publicId).fetch(request)
+    },
   }
-  return app
 }
 
 const worker = {
   async fetch(request: Request, env: WorkerBindings): Promise<Response> {
     const path = new URL(request.url).pathname
     if (path.startsWith('/api') || path === '/apk' || path.startsWith('/media/') || path.startsWith('/published/')) {
-      return getApp(env).fetch(request, env)
+      // Bindings and boot promises belong to one request. A later request must
+      // not await them: compatibility date 2026-11-28 drops cross-request promises.
+      const deps = depsFrom(env)
+      if (!booted) {
+        await boot(deps)
+        booted = true
+      }
+      return createApp(deps, { limit, boot: false }).fetch(request, env)
     }
     return env.ASSETS.fetch(request)
   },
